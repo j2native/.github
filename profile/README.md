@@ -37,136 +37,111 @@ java -jar j2llvm-all.jar classes -o shapes.dll
 
 That library is 2,560 bytes and gives the same sum as the JVM. The loop makes an object on every turn, and none of them is left in the machine code: LLVM keeps them in registers.
 
-**State, December 2026:** an experiment that works. The compiler runs on Windows x64 and builds for Windows and Linux; the assembler runs on both, on x64. It compiles libraries without a heap, and small programs with one. Nothing is released on Maven Central yet, so you build from source. On this page, what is planned is called planned.
+**State, December 2026:** it works, and it is still an experiment. There is no release on Maven Central yet, so you build it from source.
 
-**On this page:** [The last quarter that is not Java](#the-last-quarter-that-is-not-java) · [The debate that is over](#the-debate-that-is-over) · [One language, for people and for AI](#one-language-for-people-and-for-ai) · [How we got here](#how-we-got-here) · [Two ways down](#two-ways-down-to-the-machine) · [Native in the Java world](#native-in-the-java-world-with-java-tools) · [How much of Java](#how-much-of-java) · [The numbers](#the-numbers) · [Where it is useful](#where-it-is-useful) · [The whole stack](#the-whole-stack-in-java) · [Where it is going](#where-it-is-going) · [Repositories](#repositories)
+- The compiler runs on Windows and Linux. From both it builds libraries for Windows and Linux, for x64 and ARM64 processors, and both produce exactly the same files.
+- Complete programs (an exe) can be built for Windows so far.
+- The files for ARM64 have not been run yet, and macOS is next.
 
-## The last quarter that is not Java
+**On this page:** [When to use it](#when-to-use-it) · [Why Java projects contain C and C++](#why-java-projects-contain-c-and-c) · [Why it is as fast as C and Rust](#why-it-is-as-fast-as-c-and-rust) · [The same Java in every part of a program](#the-same-java-in-every-part-of-a-program) · [AI assistants](#ai-assistants-work-well-with-it) · [j2llvm](#j2llvm) · [j2asm](#j2asm) · [What you have to install](#what-you-have-to-install) · [How much of Java works](#how-much-of-java-works) · [Measurements](#measurements) · [Where we use it](#where-we-use-it) · [Other tools for Java](#other-tools-for-java) · [History](#history) · [Plans](#plans) · [Repositories](#repositories)
 
-Look inside a well-known Java project and you find a second language, usually C or C++. Even in the JDK itself. This is how the code divides, by bytes, as GitHub counts it (December 2026, tests included):
+## When to use it
 
-| Project | Java | C and C++ | Assembly |
-|---|---|---|---|
-| [OpenJDK](https://github.com/openjdk/jdk) | 74% | 22% | 2.6% |
-| [Eclipse OpenJ9](https://github.com/eclipse-openj9/openj9) | 41% | 55% | 1.2% |
-| [JavaFX](https://github.com/openjdk/jfx), with the web engine it bundles | 24% | 72% | 0.4% |
-| [libGDX](https://github.com/libgdx/libgdx) | 55% | 43% | |
-| [Conscrypt](https://github.com/google/conscrypt) | 86% | 12% | |
-| [OpenSearch k-NN](https://github.com/opensearch-project/k-NN) | 91% | 8% | |
-| [qxotic](https://github.com/qxoticai/qxotic), AI models on the JVM | 89% | 6% | |
-| [GraalVM](https://github.com/oracle/graal) | 93% | 3% | |
-| [Elasticsearch](https://github.com/elastic/elasticsearch) | 96% | 3% | |
-| [Netty](https://github.com/netty/netty) | 98% | 2% | |
+**Use it when a small part of your Java program has to be native.** You write that part in Java as well. You keep your IDE, your debugger, your tests and your colleagues who can read the code.
 
-So our estimate is: **about a quarter of the JDK, and 2 to 12% of a typical library on top of it, is native code.** It is the part that is fastest and closest to the system, and the part fewest people in the team dare to touch. A team of Java developers is, as a group, less at home in C++, so that corner gets fewer eyes, fewer tests and fewer changes, and it ages.
+We do not say no to Python, Rust, TypeScript, Go or C. We use what is good in each of them. These are our rules:
 
-We want that part to be Java too:
+1. **Use libraries that exist,** in whatever language they are written. We use LLVM (C++), FFmpeg (C), ONNX Runtime (C++) and Whisper by Const-me (C++) from Java.
+2. **Write new code in one language:** Java or another JVM language, with one build (Maven or Gradle).
+3. **Generate the code that connects the two.** The tool jextract reads the header file of a C library and writes the Java classes for it. One call from Java into a native library takes about 12 nanoseconds on our laptop.
 
-- **About 99% of it with [j2llvm](https://github.com/j2native/j2llvm):** ordinary Java, compiled through LLVM.
-- **About 1% with [j2asm](https://github.com/j2native/j2asm):** the few loops where every instruction counts, as assembly that Java checks.
+**j2llvm does not try to do everything.** It is for calculations, engines and small tools. If you need a garbage collector, many threads or the whole Java library, run that part on the JVM. If there is a good library in C or Rust, call it. j2llvm can call C functions, and C can call the functions that you write.
 
-That split is our estimate for applications and libraries, where hand-written assembly is close to nothing today. In a JDK, or in FFmpeg, about a tenth of the native code is assembly. A video decoder such as dav1d is the exception, with more than three quarters.
+**Should you use j2llvm or Rust?** If a good library already exists in Rust, C or C++, use it and call it from Java. Write new native code in Java, on the JVM or with j2llvm. So far we have not had a single case in which we needed to write Rust. If you have such a case, write that part in Rust. One example could be native code in which many threads share the same memory, because j2llvm has only one thread today. We expect this in less than 1% of all cases.
 
-What we mean is the code a project writes for itself. Somebody else's C library can stay what it is, and Java calls it. The goal is to modernise Java code bases, not to rewrite the world.
+## Why Java projects contain C and C++
 
-### The JDK is already walking this way
+**Many well-known Java projects are partly written in C or C++.** These are the shares, counted in bytes by GitHub in December 2026, with tests:
 
-- The C2 compiler in HotSpot is C++, and [by the judgement of people who know it](https://www.infoq.com/articles/Graal-Java-JIT-Compiler) it "has become very hard to maintain and extend", and "very hard for any new engineer to get up to speed with". Its younger counterpart, the Graal compiler, is written in Java.
-- In 2017 [Project Metropolis](https://openjdk.org/projects/metropolis) set out to "re-implement significant parts of Hotspot's C++ runtime in Java itself, a move we call [Java-on-Java](https://cr.openjdk.java.net/~jrose/metropolis/Metropolis-Proposal.html)". It was [put on hold in 2021](https://mail.openjdk.org/pipermail/metropolis-dev/2021-June/000046.html), with the words "we still think 'Java-on-Java' is right direction for some components of HotSpot VM".
-- The C mathematics library fdlibm, behind `StrictMath`, was [ported to Java](https://bugs.openjdk.org/browse/JDK-8171407), finished in JDK 21, and its C source is gone.
+- [OpenJDK](https://github.com/openjdk/jdk): 22%, and 2.6% assembly
+- [Eclipse OpenJ9](https://github.com/eclipse-openj9/openj9): 55%
+- [JavaFX](https://github.com/openjdk/jfx): 72%, because it contains a web browser engine
+- [libGDX](https://github.com/libgdx/libgdx): 43%
+- [Conscrypt](https://github.com/google/conscrypt): 12%
+- [OpenSearch k-NN](https://github.com/opensearch-project/k-NN): 8%
+- [qxotic](https://github.com/qxoticai/qxotic): 6%
+- [GraalVM](https://github.com/oracle/graal) and [Elasticsearch](https://github.com/elastic/elasticsearch): 3%
+- [Netty](https://github.com/netty/netty): 2%
 
-We would like to take the same step and go to the end of it. What was missing, as we see it, is a way to compile Java that brings nothing along: no collector, no megabytes, no start-up. A piece of C++ can only be replaced by something as small as itself.
+**This native code is hard for a Java team to maintain.** It is often the fastest and most important part, but only a few people in the team know C++. So it gets fewer reviews, fewer tests and fewer improvements.
 
-## The debate that is over
+**We want Java teams to write this part in Java.** We estimate that j2llvm is enough for about 99% of it. For the few loops where every instruction counts there is j2asm.
 
-"Should this part be in Rust, in Zig, in C, or do we stay with Java?" That question used to have a cost on every side. Look at what those languages do, though: C and C++ through clang, Rust, Swift, Julia, and Zig in its optimised builds are front ends. They check your program in their own way, and hand it to the same optimiser, [LLVM](https://llvm.org).
+We mean the native code that a project writes itself. There is no need to rewrite a C library that somebody else maintains.
 
-Java can do the same. It then gets the same optimiser and the same quality of machine code, and you keep what you have:
+**The JDK is moving in the same direction:**
 
-- **One language** for the whole team, with the IDE, the refactoring and the code review you know.
-- **The debugger and the tests of the JVM.** The same class files run there, so you find the bug in Java and compile afterwards.
-- **Records, sealed types and pattern switch,** checked complete by the compiler, also where there is no heap.
-- **Defined arithmetic.** Overflow wraps, a division by zero stops the program and names the line. In C, signed overflow and division by zero are undefined.
-- **Small files,** because there is no runtime to carry.
+- The C2 compiler of the JVM is written in C++. [People who know it say](https://www.infoq.com/articles/Graal-Java-JIT-Compiler) that it "has become very hard to maintain and extend". The newer Graal compiler is written in Java.
+- In 2017 OpenJDK started [Project Metropolis](https://openjdk.org/projects/metropolis), to "re-implement significant parts of Hotspot's C++ runtime in Java itself". The project was [paused in 2021](https://mail.openjdk.org/pipermail/metropolis-dev/2021-June/000046.html). Its members wrote that they still think it is the "right direction for some components".
+- The mathematics library behind `StrictMath` was written in C. Since JDK 21 [it is written in Java](https://bugs.openjdk.org/browse/JDK-8171407).
 
-And as the cherry on top there is j2asm, for the last bit of speed that no compiler finds.
+## Why it is as fast as C and Rust
 
-Rust still gives more than we do in one thing that matters: its compiler refuses data races and checks native memory. If your team knows Rust, it is a fine choice. If your team knows Java, you no longer have to leave.
+**C, C++, Rust, Swift, Julia and j2llvm all use the same optimiser: [LLVM](https://llvm.org).** Each language has its own compiler for the first step. Then LLVM turns the program into fast machine code. j2llvm does this first step for Java, so your Java code gets the same optimiser.
 
-## One language, for people and for AI
+You also keep the advantages of Java:
 
-A program in several languages pays at every border between them. Not much in running time: a call from the JVM into a native library costs about 12 ns on our laptop. The price is paid by whoever works on it.
+- **You debug on the JVM.** The same class files run there, so you can find your mistakes before you compile to native code.
+- **You can use modern Java:** records, sealed types and pattern matching in `switch`, even without a heap.
+- **The arithmetic is safe to rely on.** In Java an integer overflow has a defined result, and a division by zero stops the program and tells you the line. In C the result of both is undefined.
+- **The files are small,** because they contain no runtime.
 
-Take one small feature, a slider that brightens a picture, in the usual mix and in Java:
+## The same Java in every part of a program
 
-| Layer | The usual mix | In Java |
-|---|---|---|
-| Page and styles | HTML, CSS | [luvml](https://github.com/luvml/luvml), [luvs](https://github.com/luvml/luvs) |
-| In the browser | TypeScript, npm, a bundler | [luvtea](https://github.com/luvml/luvtea) through TeaVM, with bindings generated for JavaScript libraries |
-| The middle | Node, C# or Java | Java |
-| Native | Rust with cargo, or C | j2llvm, with bindings that jextract generates from C headers |
-| The hottest loop | intrinsics, or a file of assembly | j2asm |
-| At each border | the same types written twice, and glue | the same Java types on both sides |
-| Who finds your mistake | a different compiler in each layer | javac, then the JVM |
+**Programs with several languages need extra work.** You write the same data types in each language, you write code that connects them, and you learn several compilers.
 
-In the middle column the brightness is declared again in each language. Rename it, and you search layer by layer. In the right column it is Java everywhere, and the IDE renames it.
+Here is an example: a web page with a slider that makes a picture brighter. This is the native part, in Java:
 
-**For people** this is an old argument: a team can read what it can read, and code moves to where it belongs when moving it is cheap. A formula tested on the server goes into the browser, or into the native part, without being written again.
+```java
+public final class Pixels {
+    /** Normal Java. Every part of the program can call this method. */
+    public static int adjust(int value, int brightness) {
+        return Math.max(0, Math.min(255, value + brightness * 255 / 100));
+    }
 
-**For AI assistants** the same things help:
+    @Export(name = "brighten")
+    static void brighten(Address rgba, int pixels, int brightness) {
+        for (int i = 0; i < pixels * 4; i++)
+            if (i % 4 != 3)
+                rgba.add(i).putByte((byte) adjust(rgba.add(i).getByte() & 255, brightness));
+    }
+}
+```
 
-- The model writes Java at every level, so it does not have to change its habits, its build tool and its way of reading errors at each border.
-- The bindings are generated from the real C headers and TypeScript declarations. A wrong name does not compile, so the model does not have to remember an API, and cannot invent one unnoticed.
-- [jacli](https://github.com/littlejlib/jacli) answers "who calls this?" and "what implements this?" from the Java compiler, in every layer with the same command. The model opens fewer files to find its way.
-- When j2llvm or j2asm refuses something, the message says what to write instead.
+j2llvm compiles it to a library of 2,560 bytes. The web page also needs the formula, to show a preview while you move the slider. The browser code simply calls `Pixels.adjust(value, brightness)`, and [TeaVM](https://teavm.org) compiles it to JavaScript. So the formula exists only once. If you change it, the native library and the web page both change. If you rename it, your IDE renames it everywhere.
 
-And a typed Java library is learned quickly. A small model, Claude Haiku, was asked to write 30 pieces of CSS in luvs that the library had not been tuned on. With one paragraph of explanation it got 26 and 28 right in two runs, and after reading the short tutorial 30 and 30 ([the tasks and the grader](https://github.com/luvml/luvs/tree/main/ai-bias)).
+## AI assistants work well with it
 
-## How we got here
+**We tested whether an AI assistant can work with Java in every part of a program.** We wrote one small program in three versions: completely in Java, in TypeScript and Rust, and in TypeScript, Java and C. It has a web page with a picture, two sliders and a histogram, a server, native code and one loop in assembly. Claude then built each program from a description, changed it, moved a formula to the browser, repaired a mistake and answered questions about the code. We did this 113 times, with Claude Haiku 5.5, Sonnet 5.5 and Opus 5.5, and we checked the results with tests that Claude could not see.
 
-People have compiled Java to native code for almost thirty years. We read their code and their history before we wrote ours, and almost everything that is simple here is simple because somebody else paid for the lesson.
+- **The results were right.** In Java 35 of 36 results passed all tests. In TypeScript and Rust 36 of 36 did.
+- **Claude learned our libraries quickly.** AI models have seen millions of TypeScript and Rust programs, but they had never seen luvtea or j2asm. A guide of about 800 words was enough: all nine Java programs that Claude built from the description were right.
+- **Claude did not make more mistakes in Java.** It made 24 compile errors in Java, and 25 in TypeScript and Rust. The Java compiler found all 24 before the program ran.
+- **Changing Java code was as easy for Claude.** We asked after each task how hard it was. The answer was the same for Java as for TypeScript and Rust: 2 or 3 points out of 10.
+- **The formula was written only once in Java.** In TypeScript and Rust, Claude had to write it a second time for the browser.
+- **The error messages help.** When j2llvm or j2asm does not accept your code, the message says what to write instead. j2asm rejected a function three times, and each time Claude read the message and repaired the function.
 
-| Since | Project | Where the Java library came from | What became of it |
-|---|---|---|---|
-| 1998 | GCJ, in GCC | a complete rewrite, GNU Classpath | frozen near Java 5, [removed from GCC 7](https://gcc.gnu.org/gcc-7/changes.html) in 2017 |
-| 2000 | [Excelsior JET](https://en.wikipedia.org/wiki/Excelsior_JET) | the complete Java SE, licensed | a good commercial product for 19 years; ended in 2019 at Java 8 |
-| 2008 | [Avian](https://github.com/ReadyTalk/avian) | a small one of its own, or OpenJDK's, or Android's | whole GUI programs in about 1 MB, with the small one; asleep since 2020 |
-| 2012 | RoboVM, today [MobiVM](https://github.com/MobiVM/robovm) | Android's | alive on iOS; moving from Android 4.4's library to Android 12's took one expert six years |
-| 2013 | [TeaVM](https://teavm.org) | a small one of its own, with clear borders | alive, loved and in production in the browser; a C backend since 2018 |
-| 2017 | `jaotc`, in the JDK | the JDK's | [removed in JDK 17](https://openjdk.org/jeps/410): "little use", and the effort to maintain it "significant" |
-| 2018 | [GraalVM native image](https://www.graalvm.org) | the JDK's, with hundreds of patched classes | alive, and the best way to make a whole Java application native |
-| 2020 | [qbicc](https://github.com/qbicc/qbicc) | the JDK's | class files to LLVM, built by a strong team as research; quiet since 2024 |
+**We also improve our libraries for AI assistants.** We asked a small AI model to guess the method names in [luvml](https://github.com/luvml/luvml) and [luvs](https://github.com/luvml/luvs), our libraries for HTML and CSS. When it guessed a different name, we changed the library. Before the change 5 of 30 new CSS examples were right, and afterwards 29 of 30 ([the test is public](https://github.com/luvml/luvs/tree/main/ai-bias)). We will do the same for luvtea and j2asm.
 
-Read the third column against the fourth. **The compiler was never the hard part. The class library was.** Whoever promised all of Java had to carry all of Java, every release, for ever. It takes a company to do that, and GraalVM shows that a company can.
+For large programs we have made [jacli](https://github.com/littlejlib/jacli). It tells an AI assistant who calls a method and which classes implement an interface, using the Java compiler.
 
-We measured how steep it is. One loop with a `StringBuilder` reaches 2,546 classes of the JDK's own library: an index check formats its error message, and behind that stand locales, regular expressions, dates and the security providers.
+## j2llvm
 
-**TeaVM's author drew the other conclusion.** He said no to a full JDK, wrote down where the borders are, and kept to them. That one decision saved years of work. It is why TeaVM is alive and in daily use in the browser thirteen years on, and why it also has something working in the world of C.
+[j2llvm](https://github.com/j2native/j2llvm) reads your class files, gives them to LLVM and writes a native library.
 
-That is where we started. [jr](https://github.com/jarrunner/jr), a launcher for Java programs, is written in Java and compiled through TeaVM's C backend. It ships as one small exe, and of all of `java.*` it needs 64 classes. So we forked TeaVM to see how far that road goes: threads without a collector, a video player's engine, kernels compared with C and Rust, all of it written down in a [scorecard](https://github.com/j2native/teavm/blob/experiment/no-gc/SCORECARD.md), the losses too.
+**Without a heap** (the normal mode) you can use records, generic records, sealed types, pattern matching with conditions, interfaces, enums with methods, lambdas, method references and constant strings. **With a heap** (the option `--heap`) you can also use `null`, lists, maps, new strings, arrays and `catch`.
 
-It worked, and it showed us what was too heavy. For code without a heap, the way through a C writer, a C compiler and a C runtime was weight. So we gave the class files of one kernel directly to LLVM. The first translator had 172 lines. The result had the speed of C, every byte of the picture was the same, and the library was 4 KB. Through C, the same kernel had come out at 92 KB, and a similar library, at its leanest, at 18 KB.
-
-From those lessons come the decisions this project stands on:
-
-| What others taught us | What we do |
-|---|---|
-| The library costs more than the compiler (GCJ, qbicc, MobiVM) | Begin with no library at all, then add a small one with a border |
-| Say clearly what you leave out, and keep to it (TeaVM) | Every refusal is a message with the line, the reason and the way out |
-| Whole applications need a whole JVM (GraalVM, Excelsior JET) | We do not compete with it. The JVM is the other half of your program |
-| A collector of one's own can cost a small project years | Objects are values first. Where a program needs a heap, it only grows, and ends with the program |
-| An optimiser is a life's work | Take LLVM, one fixed version |
-| Java changes every six months | Read class files with the JDK's own reader and write LLVM's text, so both ends are stable |
-
-Each of these makes the next one easier. Where there is no library, there is no start-up. Where there is no start-up, the file is small. Because the compiler sees the whole program, it needs no tables for interface calls. Because it is small, about 2,700 lines of Java and 1,500 more for the library, a few people can keep it in their heads.
-
-## Two ways down to the machine
-
-### Through LLVM: j2llvm
-
-[j2llvm](https://github.com/j2native/j2llvm) reads your class files, gives them to LLVM inside the same JVM, and links the result. Records, generic records, sealed types, pattern switch with guards, interfaces, enums with bodies, lambdas and method references work without a heap. So do strings that stand in the program. For tools that run and end there is `--heap`: then `null`, lists, maps, new strings, arrays and `catch` work too.
-
-The same class files must mean the same thing in both places. Where native code would behave differently from the JVM, the compiler stops, and says what to write instead. This one is from the mode without a heap:
+**Your code gives the same result on the JVM and as native code.** If j2llvm cannot guarantee that, it stops and tells you what to write instead. This is an example of such a message:
 
 ```
 Counter.java:11: [V3-shared] 'Counter' can change after it is made, and here a second copy of it would be needed (stored in a second variable).
@@ -174,9 +149,9 @@ Counter.java:11: [V3-shared] 'Counter' can change after it is made, and here a s
     Instead: Make it a record and build a new one for each change, or keep it in one local variable and pass it to methods, which is allowed.
 ```
 
-### By hand, with a net: j2asm
+## j2asm
 
-[j2asm](https://github.com/j2native/j2asm) is x86-64 assembly as a typed Java list:
+[j2asm](https://github.com/j2native/j2asm) lets you write x86-64 assembly as Java code:
 
 ```java
 var jit = new Jit();
@@ -186,198 +161,183 @@ var add = jit.link(fn(int64(), int64(), retI64, (x, y) -> code(
 add.call(40L, 2L);   // 42
 ```
 
-This is not assembly in the wild. Three nets are under it:
+**Your assembly is checked three times before it can do damage:**
 
-1. **javac, while you type:** widths cannot be mixed, a read-only buffer cannot be written, every block has exactly one exit, and a branch carries the comparison it depends on.
-2. **A verifier, before the first byte runs:** every register is written before it is read, on every path, and every memory access is proven to stay inside its buffer. What it cannot prove it refuses, and it says what is missing.
-3. **Each call:** the buffers you pass are checked against what the function asked for.
+1. **By the Java compiler, while you write.** For example, you cannot mix registers of different sizes or write to memory that is read-only.
+2. **By j2asm, before the code runs.** It checks that every register has a value before it is read, and that every memory access stays inside its buffer. If it cannot prove this, it rejects the code and tells you what is missing. This happens once, when the function is loaded.
+3. **When you call the function.** j2asm checks that the buffers you pass are large enough.
 
-There is also a managed mode, where Java carries out each instruction itself, and a bad access is an exception instead of a dead process. How all this works, and how to step outside of it on purpose, is in the [j2asm repository](https://github.com/j2native/j2asm).
+**The check at the call costs very little.** It is a short comparison in Java, and it does not depend on the size of the buffer. In our measurement it took between 0 and 8 nanoseconds, and the call itself took between 7 and 13. So write the whole loop in assembly and call the function once. Then the check also happens only once, and not for every element.
 
-Planned: a j2asm function linked into a j2llvm library.
+**You decide for each function how much is checked:**
 
-## Native in the Java world, with Java tools
+- **Buffers, the normal way:** all three checks, as described above.
+- **Only numbers:** a function that gets only numbers has nothing to check at the call.
+- **`Raw`:** you pass an address as a number and read or write there with `Raw`. j2asm does not check this address at all, so a mistake can crash the program. The word `Raw` in your code shows where you do this.
+- **In a native program without a JVM** (possible today through TeaVM): the first two checks are done when you build it. There is no check at the call, so your own code has to pass buffers that are large enough.
+- **Test mode:** Java carries out every instruction itself and checks every memory access. This is slow, but a mistake is a Java exception and not a crash. Use it to find mistakes.
 
-This is the part that is simply fun.
+Today you call these functions from the JVM. We plan to let j2llvm libraries call them too.
 
-To get one native file on Windows you normally install a C compiler first. GraalVM native image [needs Visual Studio with Microsoft's C++ compiler](https://www.graalvm.org/latest/getting-started/windows/), and Rust in its usual form needs Microsoft's build tools, which [users report at about 6 GB](https://users.rust-lang.org/t/installing-microsoft-c-build-tools/133170).
+## What you have to install
 
-Here you need a JDK. LLVM is just a library, a `.dll`, like any other that Java can load. j2llvm fetches the right version and its linker the first time, **four files, 34 MB**, checks each against its SHA-256, and from then on it works without the network. There is no `cl.exe`, no developer prompt, no `PATH` to set, and no C header to find.
+**You only need a JDK.** The first time you run j2llvm, it downloads LLVM and a linker, checks the files and keeps them. On Windows this is 34 MB, on Linux 84 MB. After that you can work without the internet. You do not need a C compiler, Visual Studio or header files.
 
-What comes next makes it disappear completely. Planned:
+Other tools need more on Windows: GraalVM native image [needs Visual Studio with the C++ compiler](https://www.graalvm.org/latest/getting-started/windows/), and Rust normally needs Microsoft's build tools, [about 6 GB according to users](https://users.rust-lang.org/t/installing-microsoft-c-build-tools/133170).
 
-- **A Maven plugin,** so that `mvn package` does all of it and puts the library beside your jar.
-- **Java counterparts for native headers, on Maven Central.** You add a dependency and call the Windows or Linux API as Java methods with Java types. They are generated from the real C headers, not typed by hand; [jextract-teavm](https://github.com/jarrunner/jextract-teavm) does this today.
-- **The same on Linux and macOS,** where LLVM is a `.so` or a `.dylib`.
+**You can build for another system from your own computer.** Linux builds libraries for Windows, and Windows builds libraries for Linux. We tested the results on both.
 
-**Building for another system** needs no second machine, because LLVM writes code for all of them. A Linux library, built on Windows from the same class files, gives the same pixels under WSL. Libraries for ARM64 are built, and have never been run. macOS has not been started. We have not put enough work into this yet. The larger part of what is left is testing.
+**We plan to make this even easier:**
 
-## How much of Java
+- **A Maven plugin,** so that `mvn package` also builds your native library.
+- **The Windows and Linux functions as Java libraries on Maven Central.** You add a dependency and call them like normal Java methods. Our tool [jextract-teavm](https://github.com/jarrunner/jextract-teavm) already generates such classes from the C header files.
+- **macOS.** LLVM supports it, and there is a build of LLVM for it that we can use.
 
-We do not try to make all of Java native, so there are levels, and each says where it ends.
+## How much of Java works
 
-| Library | What you have | State |
-|---|---|---|
-| None | the whole language, numbers, native memory, calls to C | works today |
-| **tjdk**, a small one | strings, `StringBuilder`, lists, maps, sets, exceptions you can catch | works, with `--heap`; no streams, files, threads, `String.format` or dates |
-| All of it | the JVM, or GraalVM | exists, and is not our work |
+**The library:**
 
-| Memory | What it is for | State |
-|---|---|---|
-| No heap | kernels, engines, real-time threads: an object is a value on the stack or in registers | works today |
-| A heap that only grows | small tools that run and end, with one thread | works, with `--heap` |
-| Regions that are freed as a whole | tools and engines that run for long | planned |
-| A collector | whole applications: the JVM beside your library | exists |
+- **Without `--heap`:** the Java language, numbers, native memory and calls to C functions.
+- **With `--heap`:** also strings, `StringBuilder`, lists, maps, sets and exceptions. This small library is called tjdk. It has no streams, files, threads, `String.format` or dates.
+- **The complete Java library:** use the JVM for this, or GraalVM.
 
-The name tjdk stands for a tiny JDK, and the t is also for tea. **It is TeaVM's lesson, and partly TeaVM's code:** the collections started from its classes, under its licence and with its notices. They behave as the JDK's do, down to the order of a `HashMap` and the words of an exception. `String`, `StringBuilder` and the other core classes are our own. What is not there is refused at the line that asks for it.
+**The memory:**
 
-For programs with several threads and a collector, j2llvm has nothing yet. In our TeaVM fork a thread with a collector runs beside threads without one, and, in a separate experiment, many threads share one collector. That work is kept, and how it might come to j2llvm is open.
+- **No heap:** objects live on the stack or in registers. This is the best choice for calculations and engines.
+- **A heap that only grows:** for small tools that do their work and end. The memory is freed when the program ends.
+- **Memory that you free in blocks:** planned, for tools that run for a long time.
+- **A garbage collector:** use the JVM for this.
 
-**Refused without a heap,** each with its own message: arrays made while running, new strings, collections, `null` for an object, `==` between objects, static fields that change, and `catch`. With `--heap` all of these work.
+Part of tjdk comes from TeaVM, under its licence. The collections behave like those of the JDK. If you use something that tjdk does not have, j2llvm tells you the line.
 
-## The numbers
+## Measurements
 
-All from one Windows laptop (Ryzen 5800H), December 2026, with LLVM 23, clang 23, rustc 1.100 and JDK 25. It was busy and warm, so each program ran many times in random order, and the tables give the time that the best tenth of the runs stayed under. The programs and the full tables are in the [j2llvm README](https://github.com/j2native/j2llvm#the-experiments), and one script runs them again.
+We measured everything on one Windows laptop (Ryzen 5800H) in December 2026, with LLVM 23, clang 23, rustc 1.100 and JDK 25. Each program ran many times in random order. The numbers are the time that the fastest tenth of the runs reached. You can repeat the measurements with one script: they are in the [j2llvm README](https://github.com/j2native/j2llvm#the-experiments).
 
-**Speed**
+### How fast the programs run
 
 | | j2llvm | C | Rust | JVM |
 |---|---|---|---|---|
-| one object made, matched and measured | 2.41 ns | 2.29 | **2.27** | 13.85 |
-| an enum with a lambda in each constant | 3.57 ns | 3.60 | **2.96** | 20.61 |
-| lambdas that wrap lambdas | 2.64 ns | 2.58 | 2.46 | **2.41** |
-| a video player's colour conversion, one frame | 0.485 ms | 0.485 | **0.463** | |
+| make an object and read it | 2.41 ns | 2.29 | 2.27 | 13.85 |
+| call a lambda in an enum | 3.57 ns | 3.60 | 2.96 | 20.61 |
+| call a lambda inside a lambda | 2.64 ns | 2.58 | 2.46 | 2.41 |
+| convert the colours of one video frame | 0.485 ms | 0.485 | 0.463 | |
 
-Level with C to 5% behind it. By the middle run instead of the best tenth, up to 11% behind.
+j2llvm is as fast as C or up to 5% slower. If you compare the middle run and not the fastest tenth, it is up to 11% slower.
 
-**Size, in bytes**
+We also wrote the main calculations of a speech recognition model in Java. They give the same results as the C versions and are about as fast. For example, one matrix block takes 34 microseconds in Java and 36 in C. One tip: keep the sums in local variables. There are no local arrays yet, and with the sums in memory the same block takes 496 microseconds.
 
-| | j2llvm | C as usual | Rust as usual | C without its runtime | Rust `no_std` |
-|---|---|---|---|---|---|
-| library: shapes | **2,048** | 8,704 | 285,184 | 2,048 | 2,560 |
-| library: functions | **2,560** | 8,704 | 285,696 | 2,560 | 3,584 |
-| library: colour conversion | **4,608** | 11,264 | 287,744 | 4,608 | 9,728 |
-| program: counts primes, prints a line | **2,560** | 10,752 | 298,496 | | |
+### How large the files are, in bytes
 
-Our files are small because nothing is carried along, not because the code is cleverer. C reaches the same size, to the byte, when you take its runtime out by hand. Here it is the normal case.
-
-**Build time and what you install**
-
-| From source to a library | j2llvm | clang | rustc |
+| | j2llvm | C | Rust |
 |---|---|---|---|
-| shapes | 1.25 s | **0.38 s** | 0.56 s |
-| colour conversion | 1.23 s | **0.40 s** | 0.69 s |
-| the tools, on disk | **85 MB**, 34 to download | 737 MB, llvm-mingw | 901 MB |
+| library "shapes" | 2,048 | 8,704 | 285,184 |
+| library "functions" | 2,560 | 8,704 | 285,696 |
+| library for video colours | 4,608 | 11,264 | 287,744 |
+| program that counts prime numbers | 2,560 | 10,752 | 298,496 |
 
-Twenty builds of each in random order, the best tenth; the middle ones are 10 to 20% longer. j2llvm starts from class files, which your IDE or Maven has made already. javac from a cold start adds a second or a little more. So here C and Rust are faster, and the difference is under a second.
+C and Rust add a runtime to every file, and j2llvm does not. You can also remove the runtime in C and Rust by hand. Then C files are as small as ours, and Rust files almost.
 
-Seen from the other side, where Java goes native today: the same colour conversion took 5.5 s through TeaVM's C road, and a small matrix program took GraalVM native image about 80 s and 1.5 GB of memory on this laptop. A whole application takes it minutes. It also does far more in that time, since it compiles the Java library too. Microsoft's C++ tools, cut down to what a build needs, are 1.4 GB here.
+### How long you wait after a change
 
-**A whole small program, layer by layer.** The program has a page with a picture, two sliders and a histogram, a server, a native part and one loop of AVX2 instructions. 20 builds of each in random order, the best tenth, each with the start of its tool and after a real change of one line.
+- **You can test most changes on the JVM,** right after the Java compiler, without any native build.
+- **Native library:** about 0.3 seconds when the compiler is already loaded. We measured this, and we plan a command for it. When the compiler has to start first, it takes about one second, after the Java compiler. C takes 0.7 seconds for the same library.
+- **Web page:** about 0.8 seconds with `mvn luvtea:dev`.
+- **The complete example program** with page, server and native code: 19 seconds with Maven. The version in TypeScript and Rust takes 18 seconds with npm and cargo.
+- **GraalVM native image** needs 95 seconds and 1.25 GB of memory for the same small library, and the file has 6.4 MB. GraalVM is made for complete applications, and for them it is the right tool.
 
-| | In Java | In the usual mix |
-|---|---|---|
-| Native part, started for each build | javac 0.9 s, then j2llvm 1.0 s | clang 0.7 s for C. Rust as a Node addon: `cargo check` 0.5 s, a release build with link-time optimisation 8.3 s |
-| Native part, compiler kept in memory | **0.3 s** for both | not measured |
-| Page, started for each build | javac 2.1 s, then TeaVM 6.2 s | tsc 0.3 s to check, esbuild 0.25 s |
-| Page, compiler kept in memory | 0.8 s, with `mvn luvtea:dev` | **0.01 s**, esbuild |
-| The whole program, with its usual command | 19 s, Maven | 18 s after one line of Rust, 48 s clean, npm and cargo |
+### How we know that the results are right
 
-Started for every build, the Java tools are level for the native part and slow for the page. TeaVM compiles 302 classes for it: the program, luvml, luvtea and what they use of Java's library. esbuild only takes the types away. Kept in memory, both Java compilers answer in under a second. For the page that mode is part of luvtea. For j2llvm we measured it by keeping the compiler loaded, and it has no such mode yet. Maven runs every stage every time, and that is nearly all of the 19 seconds. The same native part through TeaVM's C road took 7.1 s and came out at 175 KB. Through GraalVM native image, as a shared library, it took 95 s and 1.25 GB of memory, and came out at 6.4 MB (one build). Through j2llvm it is 2,560 bytes.
+- We ran 436 random programs on the JVM and as native code, with 438,240 calls. There was no difference.
+- The converted video frames are identical to those of C, Rust and the JVM, in every byte.
+- To test our tests, we put 62 mistakes into the compiler on purpose. The tests found all 62.
+- j2asm translates 20,000 random instructions to the same bytes as the assembler of clang.
+- In every build j2asm checks 30,000 random functions. If it accepts a function, the function must not read or write outside its buffers. In the first days we found two errors in this check and repaired them.
 
-**The same result**
+### What is still missing
 
-- 366 random programs ran on the JVM and natively, 379,440 calls, without one difference.
-- The colour conversion gives the same picture as C, Rust and the JVM, every byte.
-- To test the tests, 21 faults were planted in the compiler. All 21 are noticed.
-- j2asm encodes 20,000 random instructions to the same bytes as clang's assembler. Of 30,000 random functions in each build, whatever the verifier accepts must stay inside its buffers. That is strong evidence, not a proof: two holes were found in its first days, and closed.
+- j2llvm has one thread, and it does not free memory while the program runs. The Java part of your program, on the JVM, has threads and a garbage collector as usual.
+- Memory that you access with `Address` is not checked, as in C.
+- The compiler does not run on macOS yet.
 
-**Where we lose today**
+## Where we use it
 
-- **Sums kept in memory.** A matrix kernel that keeps its 32 sums in an array takes 36 µs in C and 496 µs here, because there are no local arrays yet. With the sums in local variables it takes 34.
-- **Build time.** About 1.2 seconds for a library, where clang takes 0.4 and rustc 0.6 to 0.7. A page takes 8 seconds when the compilers start for each build, where TypeScript's tools take under one.
-- **What it can do.** Its heap is never freed while the program runs, it has one thread, and its library is small. C and Rust have no such limits.
+- **[jr](https://github.com/jarrunner/jr)** gives a Java program its own exe file. The released version is compiled with TeaVM and has 678,400 bytes. We compiled the same 117 Java files with j2llvm, without changing them, and the exe has 281,600 bytes. We started both versions 1,280 times with random settings, and they always did the same. The new version also needs three lines of C. We still have to test it on other systems before we release it.
+- **Speech recognition on every graphics card.** The usual way to run the AI model Whisper on a graphics card needs 9.63 GB of PyTorch and CUDA. [The version by Const-me](https://github.com/Const-me/Whisper) is a C++ library of only 431 KB. It uses Direct3D, which is part of Windows. Its author measured 19 seconds for a recording that took 45 seconds with PyTorch. We [call this library from Java](https://github.com/xyz-jphil/xyz-jphil-const-me-whisper-ffm).
+- **Such a library can now be written in Java.** We tested this with a Java program, compiled with j2llvm to a file of 12 KB. It uses the graphics card through Direct3D, without C and without CUDA. It multiplied two large matrices on an AMD card in about 3 milliseconds, and all 262,144 results were right. The same class files also do this on the JVM. Only the four lines that run on the card itself are written in Direct3D's own language. We would like to build a complete speech recognition library in this way.
+- **Text recognition.** [oneocr](https://github.com/oneocr) reads text from images in Java. [One part of it](https://github.com/oneocr/onnx) does all its work in Java with ONNX Runtime.
 
-**Who is best at what**
+**Other projects in which we think it could help.** They have not asked us, and we have not tried it:
 
-| | JVM | GraalVM native image | Rust or C beside Java | j2llvm |
-|---|---|---|---|---|
-| Best for | whole applications | whole applications as one native file | native parts, by a team that knows the language | native parts, by a team that knows Java |
-| Java library | all | nearly all | none | a small one |
-| Collector | yes | yes | none | none |
-| Smallest result | needs a JVM | about 7 MB ([hello world in its documentation](https://github.com/oracle/graal/blob/master/docs/reference-manual/native-image/BuildOutput.md)) | 2 to 290 KB | 2 to 5 KB; 12 KB with a map, a list and strings |
-| To build on Windows | JDK | JDK and Visual Studio | its own toolchain | JDK |
-| Debug as Java, on the JVM | yes | yes | no | yes |
+- [skiafx](https://github.com/xdsswar/skiafx) draws JavaFX with the library Skia. About 30% of it is C and C++, and we think that a part of this could be Java. Its author also makes [Jux](https://github.com/xdsswar/juxlang), a language similar to Java that is translated to Rust.
+- [qxotic](https://github.com/qxoticai/qxotic) runs AI models on the JVM. Its fastest part is about 9,500 lines of C. j2llvm cannot replace it yet, because it does not support the special processor instructions that this code uses.
+- OpenJDK, JavaFX, Netty, Elasticsearch and OpenSearch all contain small parts in C or C++ that connect Java to the system or do fast calculations.
 
-For small native parts in a Java program, written by Java developers, we know of nothing that fits better. For the other columns, use the other columns.
+## Other tools for Java
 
-## Where it is useful
+j2native is for native code. For the other parts of a program there are these tools:
 
-**In our own projects**
+- **Web pages and CSS:** [luvml](https://github.com/luvml/luvml) and [luvs](https://github.com/luvml/luvs)
+- **Browser code:** [luvtea](https://github.com/luvml/luvtea) with [TeaVM](https://teavm.org)
+- **JavaScript libraries:** [ts2jso](https://github.com/teavmfans/ts2jso) generates Java classes from TypeScript declarations
+- **Desktop:** [JavaFX](https://openjfx.io), with [luvjfx](https://github.com/luvml/luvjfx)
+- **Phone:** [MobileFX](https://github.com/HebiRobotics/mobilefx), [Gluon Substrate](https://github.com/gluonhq/substrate) and the [mobile port of OpenJDK](https://github.com/openjdk/mobile)
+- **AI models:** [qxotic](https://github.com/qxoticai/qxotic)
+- **Graphics card:** Direct3D from j2llvm, as described [above](#where-we-use-it); [TornadoVM](https://www.tornadovm.org), which compiles Java for the graphics card; and [HAT](https://github.com/openjdk/babylon/tree/code-reflection/hat), which OpenJDK is developing
 
-- **[jr](https://github.com/jarrunner/jr),** the launcher that gives a Java program its own exe. It goes through TeaVM today, 678,400 bytes, and works well. The same source, 117 files and not changed, now also builds through j2llvm: 281,600 bytes. In 1,280 launches with random settings both gave the same output and exit code every time. Besides the Java it needs Windows' own C library and three lines of C, for a function that takes a structure by value. Not tried yet: ARM64, Linux, macOS, signing and installed apps. So the released jr is still the one through TeaVM.
-- **Speech recognition on any graphics card.** [Const-me's Whisper](https://github.com/Const-me/Whisper) shows what knowing the machine is worth: it speaks to the card through Direct3D 11, which Windows has anyway. By its author's measurement, 431 KB of library replaced 9.63 GB of runtime with PyTorch and CUDA, and a file took 19 seconds instead of 45. We already [call it from Java](https://github.com/xyz-jphil/xyz-jphil-const-me-whisper-ffm). Today that is a binding to its C++ library. The wish is to have that C++ side in Java as well. The shaders, the part that runs on the card, are a separate question.
-- **Text recognition.** [oneocr](https://github.com/oneocr) reads images from Java, and [one of its parts](https://github.com/oneocr/onnx) runs the whole pipeline in Java over ONNX Runtime. We are thinking of experiments to make it faster. Some need nothing from here: the Vector API is in the JDK itself. Others, on the graphics card or in the innermost loops, may.
-- **A few more of our own,** which we will speak about when there is something to show.
+**The same Java code can run on the desktop and in the browser.** We tested this with [prosefx](https://github.com/prosefx), our text editor for the desktop. We compiled it to JavaScript with TeaVM and did not change the part that edits the text. We only wrote a new user interface for the browser, 400 lines, because the desktop version uses JavaFX. After 3,000 random edits the results on the JVM and in JavaScript were identical.
 
-**In projects of others that we admire**
+The page of [javafanboys](https://github.com/javafanboys) shows a code example for each of these tools.
 
-- **JavaFX on Skia.** [skiafx](https://github.com/xdsswar/skiafx) by xdsswar draws JavaFX through Skia; about 30% of it is C and C++. The same author is making [Jux](https://github.com/xdsswar/juxlang), a language with the taste of Java that becomes Rust. We are after the same thing from the other side: keep Java, and change the compiler. We think that the glue of such a project could be plain Java.
-- **[qxotic](https://github.com/qxoticai/qxotic)** runs language models on the JVM, nearly all of it in Java. The last piece is about 9,500 lines of finely tuned C kernels. Those use vector instructions that j2llvm cannot name yet, so this is a goal, not an offer.
+## History
 
-**In theory, for the rest of the Java world**
+**People have compiled Java to native code for almost thirty years.** We studied their projects before we started:
 
-None of these has asked us, and none of it is tried. They are places where a small piece of C or C++ stands only because Java could not go there:
+- **1998, GCJ,** part of the C compiler GCC. Its team wrote the whole Java library again. It stopped near Java 5 and was [removed from GCC](https://gcc.gnu.org/gcc-7/changes.html) in 2017.
+- **2000, [Excelsior JET](https://en.wikipedia.org/wiki/Excelsior_JET).** A good commercial product with the complete Java library. It ended in 2019 with Java 8.
+- **2008, [Avian](https://github.com/ReadyTalk/avian).** It made complete programs with a window in about 1 MB. There has been no work on it since 2020.
+- **2012, RoboVM, today [MobiVM](https://github.com/MobiVM/robovm).** It uses the Java library of Android and still works on iPhones. One expert needed six years to move it to a newer version of that library.
+- **2013, [TeaVM](https://teavm.org).** It has its own small library. It is in daily use for programs in the browser, and since 2018 it can also produce C.
+- **2017, `jaotc`,** part of the JDK. It was [removed in JDK 17](https://openjdk.org/jeps/410), because few people used it and it was a lot of work.
+- **2018, [GraalVM native image](https://www.graalvm.org).** It is the best way to compile a complete Java application to native code.
+- **2020, [qbicc](https://github.com/qbicc/qbicc).** A research project that used LLVM. There has been little work on it since 2024.
 
-- **OpenJDK:** the JNI side of its libraries first, and one day, in principle, the parts of HotSpot that Metropolis had in mind.
-- **JavaFX:** the window and Direct3D or Metal layers under it.
-- **Netty:** its native transports for Linux and macOS.
-- **Elasticsearch and OpenSearch:** the C++ kernels that compare vectors.
-- **Any project with a `src/main/c` folder** and one person who still understands it.
+**We learned that the Java library is harder than the compiler.** A project that supports the whole library has to update it with every new Java version, and only a large company can do that. The library is also very connected. We measured that one loop with a `StringBuilder` needs 2,546 classes of the JDK, because an error message needs formatting, formatting needs languages and dates, and so on.
 
-## The whole stack, in Java
+**The author of TeaVM solved this with a small library and clear limits.** That is why TeaVM is still alive after thirteen years. We do the same.
 
-This organisation is about the native part. It is one end of a larger wish: a program that is Java from top to bottom. The other layers exist already, made by us and by others:
+**We started with TeaVM.** Our launcher [jr](https://github.com/jarrunner/jr) is compiled with TeaVM's C output. We made a copy of TeaVM and tested how far we could go with it. The results are in [this scorecard](https://github.com/j2native/teavm/blob/experiment/no-gc/SCORECARD.md), good and bad ones. It worked, but for small libraries it was too much: Java was translated to C, then a C compiler was needed, and a C runtime was added. So we tried to give the Java class files directly to LLVM. Our first version had 172 lines. It was as fast as C, and the library for video colours had 4 KB and no longer 92 KB.
 
-| Layer | In Java, with | Instead of |
-|---|---|---|
-| Pages and styles | [luvml](https://github.com/luvml/luvml), [luvs](https://github.com/luvml/luvs) | HTML and CSS files |
-| In the browser | [luvtea](https://github.com/luvml/luvtea), young and growing, on [TeaVM](https://teavm.org) | JavaScript, TypeScript |
-| Desktop | [JavaFX](https://openjfx.io), with [luvjfx](https://github.com/luvml/luvjfx) | |
-| Phone | [MobileFX](https://github.com/HebiRobotics/mobilefx) on GraalVM, [Gluon Substrate](https://github.com/gluonhq/substrate), OpenJDK's own [mobile port](https://github.com/openjdk/mobile) | Swift, Kotlin |
-| Server and logic | the JVM, or GraalVM | |
-| **Native parts** | **[j2llvm](https://github.com/j2native/j2llvm)** | **C, C++, Rust** |
-| **The hottest loops** | **[j2asm](https://github.com/j2native/j2asm)** | **assembly** |
-| On the graphics card | not yet; [Project Babylon](https://openjdk.org/projects/babylon/) is working on it | shaders, CUDA |
+**These are the decisions we made:**
 
-One language, one build, one debugger, and one team that can read all of it.
+- Start without a library, and then add a small one.
+- If something is not supported, say so clearly, with the line, the reason and a solution.
+- Do not compete with the JVM. It runs the rest of your program.
+- Do not write a garbage collector.
+- Use LLVM, in one fixed version.
+- Read class files with the official library of the JDK, so that new Java versions do not break the compiler.
 
-## Where it is going
+Because of these decisions the compiler has only about 2,700 lines of Java, and the small library about 1,500. A few people can understand all of it.
 
-Done since this page began: a real program, jr, through j2llvm; names of our own, `Address`, `@Import` and `@Export` in the package `j2n` (TeaVM's `org.teavm.interop` is still accepted); the heap that grows, with arrays, strings, exceptions and the first classes of tjdk; and C code that calls back into Java.
+## Plans
 
-All of this is planned:
-
-1. **What an engine needs:** regions that are freed as a whole, threads and atomics. Threads we had under TeaVM already: a decoding thread without a collector fed a player on the JVM for ten minutes, 18,000 frames, as steadily as the same program in C on Linux. (On Windows too, at the second try; in the first, with memory nearly full, 48 frames came late, and none in C.)
-2. **The Maven plugin, the header libraries and a first release,** then ARM64 and macOS, tested on real machines.
+1. **Features for engines:** memory that you free in blocks, threads and atomic operations. We already had threads in our copy of TeaVM: a video decoder ran for ten minutes as steadily as the same program in C.
+2. **Faster builds:** a command that keeps the compiler in memory, so that a native library is ready about 0.3 seconds after you save a file. j2llvm will also write the Java classes that call your library.
+3. **A first release,** with a Maven plugin and libraries for the Windows and Linux functions.
+4. **macOS and ARM64,** tested on real computers.
 
 ## Thank you
 
-**[TeaVM](https://teavm.org)** and Alexey Andreev. This project began as a fork of his. `@Export` in the example above is his idea and his name for it, the collections of tjdk started from his, and from him we learned where to stop.
+- **[TeaVM](https://teavm.org)** and its author Alexey Andreev. Our project began as a copy of TeaVM. The name `@Export`, a part of our library and many ideas come from there.
+- **[LLVM](https://llvm.org).** LLVM makes our programs fast. We use the builds of [llvm-mingw](https://github.com/mstorsjo/llvm-mingw).
+- **OpenJDK,** for jextract and for the Java functions with which we call native code and read class files.
 
-**[LLVM](https://llvm.org).** Every number here that says "as fast as C" is LLVM's work, on both sides of the comparison. We use the builds of [llvm-mingw](https://github.com/mstorsjo/llvm-mingw).
-
-**OpenJDK,** for the Foreign Function and Memory API, the class-file API and jextract, without which none of this would be pure Java. And everybody in the table of those who went before.
-
-j2native is not affiliated with any of them.
+j2native is not affiliated with any of these projects.
 
 ## Repositories
 
-| Repository | What it is | State |
-|---|---|---|
-| **[j2llvm](https://github.com/j2native/j2llvm)** | Java class files to native libraries and programs, through LLVM | works, experimental: without a heap, or with one that grows |
-| **[j2asm](https://github.com/j2native/j2asm)** | x86-64 machine code as a typed, verified Java list | works, experimental |
-| **tjdk** | the small class library | works, part of the j2llvm repository |
-| **[teavm](https://github.com/j2native/teavm)** | our fork of TeaVM: the first road, with its [scorecard](https://github.com/j2native/teavm/blob/experiment/no-gc/SCORECARD.md), and the work on threads and collectors under `parked/` tags | frozen, kept |
+- **[j2llvm](https://github.com/j2native/j2llvm):** compiles Java to native libraries and programs. It contains the small library tjdk. Works, experimental.
+- **[j2asm](https://github.com/j2native/j2asm):** assembly as Java code. Works, experimental.
+- **[teavm](https://github.com/j2native/teavm):** our copy of TeaVM, with our first experiments. We do not develop it any more.
 
-Apache License 2.0. Questions and ideas are welcome in the issues of any repository.
+The licence is Apache 2.0. If you have a question or an idea, please open an issue in one of the repositories.
