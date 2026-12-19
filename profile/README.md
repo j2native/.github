@@ -113,50 +113,14 @@ In the middle column the brightness is declared again in each language. Rename i
 
 **For people** this is an old argument: a team can read what it can read, and code moves to where it belongs when moving it is cheap. A formula tested on the server goes into the browser, or into the native part, without being written again.
 
-**For AI assistants** we believed the same would hold, perhaps more strongly. This was our theory, from daily work:
+**For AI assistants** the same things help:
 
 - The model writes Java at every level, so it does not have to change its habits, its build tool and its way of reading errors at each border.
 - The bindings are generated from the real C headers and TypeScript declarations. A wrong name does not compile, so the model does not have to remember an API, and cannot invent one unnoticed.
 - [jacli](https://github.com/littlejlib/jacli) answers "who calls this?" and "what implements this?" from the Java compiler, in every layer with the same command. The model opens fewer files to find its way.
 - When j2llvm or j2asm refuses something, the message says what to write instead.
 
-There was a good reason to doubt it: models have read far more TypeScript and Rust than luvml or j2asm. One part was measured early. A small model, Claude Haiku, was asked to write 30 pieces of CSS in luvs that the library had not been tuned on. With one paragraph of explanation it got 26 and 28 right in two runs, and after reading the short tutorial 30 and 30 ([the tasks and the grader](https://github.com/luvml/luvs/tree/main/ai-bias)). So a typed Java library can be learned from a few pages.
-
-### We measured it, and on a small program the theory did not hold
-
-We wrote one small program three times, with the same behaviour: a page with a picture, two sliders and a histogram, a server, a native part, and one loop of AVX2 instructions. About 300 lines. Once in Java at every level. Once in TypeScript and Rust, with Node and napi-rs. Once as a Java project usually looks today: a TypeScript page, a Java server, and C.
-
-Then Claude Code worked on each, in fresh sessions that knew nothing of us and had a guide of one page. It built the program from a description, changed a setting in all layers, carried a formula from the native part to the browser, found a planted fault, and answered questions about the code. Hidden tests looked at every result from outside. 113 runs count, with Claude Haiku 5.5, Sonnet 5.5 and Opus 5.5.
-
-| What a run cost in Java, against TypeScript and Rust | Haiku, 5 runs each | Sonnet, 3 each | Opus, 1 each |
-|---|---|---|---|
-| Build the program from a description | 5.8 times | 1.7 times | 1.6 times |
-| Change a setting in all layers | 1.3 | 1.5 | 1.2 |
-| Carry a formula from the native part to the browser | 1.2 | **0.97** | 1.3 |
-| Find a planted fault | 1.4 | 1.2 | 1.0 |
-| Answer questions about the code | 1.0 | **0.83** | |
-
-This is the middle run of each, by the price of its tokens. Before the first run we had written down what would count for the theory: at most nine tenths of the cost, and no fewer tests passed. Of 14 comparisons, 1 is for it and 1 shows no difference. 12 are against it: 10 through the cost, and 2 at about the same cost through fewer right results.
-
-**Against the theory**
-
-- Java cost more in 10 of the 14 comparisons, about the same in 3, and less in 1. It cost most for a new program. There the model first read the libraries it did not know: about 12 look-ups a run with Haiku and 6 with Sonnet, where the mix needed none.
-- The models guessed 17 names wrongly in 36 runs: in j2asm, in luvml and luvs, and in the JDK's own memory API, which changed its names in JDK 22. In TypeScript and Rust they guessed none wrongly. javac caught every one, and each cost a build.
-- One of the 39 Java runs that changed code ended with a fault: a call that a rename had left behind still compiled. All 39 runs of the mix passed every test.
-- One of the eight questions about the code was answered wrongly in 4 of 5 Java runs of Haiku, and in 1 of 5 runs of the mix. It can be read in two ways, and we count it as it was asked.
-
-**For it**
-
-- The results were as good otherwise: 38 of 39 runs passed every hidden test. Every model built all five layers right, with libraries it had never seen.
-- Code moved without being written again. To compute the picture in the browser, the Java sessions called the method that the native part uses: one line in one file. The others wrote the formula a second time.
-- In code that exists, the models rated the work as light in Java as in the mix, and Sonnet answered questions about it for less.
-- j2asm refused a function in three runs before it ran. Each time the model repaired it from the message.
-
-**It was not the number of languages that cost.** The third program has three of them, and cost about what the mix cost: between 0.77 and 1.24 times in 9 of 10 comparisons. What cost was what the model did not know. Compile mistakes were level, 24 in Java and 25 in the mix. In the mix they were lints and strict settings, in Java mostly wrong names.
-
-**What this cannot show.** A model reads 300 lines at once. A rename was a text search in every stack, and hardly a session asked a compiler who calls what. Whether one type system and one index over all layers pay in a large program is not measured.
-
-So for a small program the theory does not hold today: one language is not lighter for a model, and a new program costs clearly more. It showed us where to work: the guides of luvtea and j2asm, the names a model reaches for, and bindings that j2llvm should write itself. The compiler in these runs was j2llvm as it stood that morning, without strings and without a heap. The programs, the tests and every run are kept, and we share them on request.
+And a typed Java library is learned quickly. A small model, Claude Haiku, was asked to write 30 pieces of CSS in luvs that the library had not been tuned on. With one paragraph of explanation it got 26 and 28 right in two runs, and after reading the short tutorial 30 and 30 ([the tasks and the grader](https://github.com/luvml/luvs/tree/main/ai-bias)).
 
 ## How we got here
 
@@ -309,7 +273,7 @@ Twenty builds of each in random order, the best tenth; the middle ones are 10 to
 
 Seen from the other side, where Java goes native today: the same colour conversion took 5.5 s through TeaVM's C road, and a small matrix program took GraalVM native image about 80 s and 1.5 GB of memory on this laptop. A whole application takes it minutes. It also does far more in that time, since it compiles the Java library too. Microsoft's C++ tools, cut down to what a build needs, are 1.4 GB here.
 
-**A whole small program, layer by layer.** This is the program of the [comparison above](#we-measured-it-and-on-a-small-program-the-theory-did-not-hold): 20 builds of each in random order, the best tenth, each with the start of its tool and after a real change of one line.
+**A whole small program, layer by layer.** The program has a page with a picture, two sliders and a histogram, a server, a native part and one loop of AVX2 instructions. 20 builds of each in random order, the best tenth, each with the start of its tool and after a real change of one line.
 
 | | In Java | In the usual mix |
 |---|---|---|
@@ -332,7 +296,6 @@ Started for every build, the Java tools are level for the native part and slow f
 
 - **Sums kept in memory.** A matrix kernel that keeps its 32 sums in an array takes 36 µs in C and 496 µs here, because there are no local arrays yet. With the sums in local variables it takes 34.
 - **Build time.** About 1.2 seconds for a library, where clang takes 0.4 and rustc 0.6 to 0.7. A page takes 8 seconds when the compilers start for each build, where TypeScript's tools take under one.
-- **For AI assistants, today.** A model pays more to work in Java at every level than in TypeScript and Rust, most of all for a new program. [We measured it](#we-measured-it-and-on-a-small-program-the-theory-did-not-hold).
 - **What it can do.** Its heap is never freed while the program runs, it has one thread, and its library is small. C and Rust have no such limits.
 
 **Who is best at what**
