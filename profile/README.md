@@ -39,7 +39,7 @@ That library is 2,560 bytes and gives the same sum as the JVM. The loop makes an
 
 **State, December 2026:** an experiment that works. The compiler runs on Windows x64 and builds for Windows and Linux; the assembler runs on both, on x64. Nothing is released on Maven Central yet, so you build from source. On this page, what is planned is called planned.
 
-**On this page:** [The last quarter that is not Java](#the-last-quarter-that-is-not-java) · [The debate that is over](#the-debate-that-is-over) · [How we got here](#how-we-got-here) · [Two ways down](#two-ways-down-to-the-machine) · [Native in the Java world](#native-in-the-java-world-with-java-tools) · [How much of Java](#how-much-of-java) · [The numbers](#the-numbers) · [Where it is useful](#where-it-is-useful) · [The whole stack](#the-whole-stack-in-java) · [Where it is going](#where-it-is-going) · [Repositories](#repositories)
+**On this page:** [The last quarter that is not Java](#the-last-quarter-that-is-not-java) · [The debate that is over](#the-debate-that-is-over) · [One language, for people and for AI](#one-language-for-people-and-for-ai) · [How we got here](#how-we-got-here) · [Two ways down](#two-ways-down-to-the-machine) · [Native in the Java world](#native-in-the-java-world-with-java-tools) · [How much of Java](#how-much-of-java) · [The numbers](#the-numbers) · [Where it is useful](#where-it-is-useful) · [The whole stack](#the-whole-stack-in-java) · [Where it is going](#where-it-is-going) · [Repositories](#repositories)
 
 ## The last quarter that is not Java
 
@@ -92,6 +92,37 @@ Java can do the same. It then gets the same optimiser and the same quality of ma
 And as the cherry on top there is j2asm, for the last bit of speed that no compiler finds.
 
 Rust still gives more than we do in one thing that matters: its compiler refuses data races and checks native memory. If your team knows Rust, it is a fine choice. If your team knows Java, you no longer have to leave.
+
+# One language, for people and for AI
+
+A program in several languages pays at every border between them. Not much in running time: a call from the JVM into a native library costs about 12 ns on our laptop. The price is paid by whoever works on it.
+
+Take one small feature, a slider that brightens a picture, in the usual mix and in Java:
+
+| Layer | The usual mix | In Java |
+|---|---|---|
+| Page and styles | HTML, CSS | [luvml](https://github.com/luvml/luvml), [luvs](https://github.com/luvml/luvs) |
+| In the browser | TypeScript, npm, a bundler | [luvtea](https://github.com/luvml/luvtea) through TeaVM, with bindings generated for JavaScript libraries |
+| The middle | Node, C# or Java | Java |
+| Native | Rust with cargo, or C | j2llvm, with bindings that jextract generates from C headers |
+| The hottest loop | intrinsics, or a file of assembly | j2asm |
+| At each border | the same types written twice, and glue | the same Java types on both sides |
+| Who finds your mistake | a different compiler in each layer | javac, then the JVM |
+
+In the middle column the brightness is declared again in each language. Rename it, and you search layer by layer. In the right column it is Java everywhere, and the IDE renames it.
+
+**For people** this is an old argument: a team can read what it can read, and code moves to where it belongs when moving it is cheap. A formula tested on the server goes into the browser, or into the native part, without being written again.
+
+**For AI assistants** we believe the same holds, perhaps more strongly. This is our theory, from daily work:
+
+- The model writes Java at every level, so it does not have to change its habits, its build tool and its way of reading errors at each border.
+- The bindings are generated from the real C headers and TypeScript declarations. A wrong name does not compile, so the model does not have to remember an API, and cannot invent one unnoticed.
+- [jacli](https://github.com/littlejlib/jacli) answers "who calls this?" and "what implements this?" from the Java compiler, in every layer with the same command. The model opens fewer files to find its way.
+- When j2llvm or j2asm refuses something, the message says what to write instead.
+
+There is a good reason to doubt it: models have read far more TypeScript and Rust than luvml or j2asm. One part is measured already. A small model, Claude Haiku, was asked to write 30 pieces of CSS in luvs that the library had not been tuned on. With one paragraph of explanation it got 26 and 28 right in two runs, and after reading the short tutorial 30 and 30 ([the tasks and the grader](https://github.com/luvml/luvs/tree/main/ai-bias)). So a typed Java library can be learned from a few pages. Whether a whole program in one language is lighter for a model than the usual mix is not measured yet.
+
+**We are setting up that comparison now:** the same program, the same changes and the same tests, once in Java at all levels and once in a mainstream mix, counting tokens, turns, compile errors and tests passed. The result will stand here, whichever way it falls.
 
 ## How we got here
 
@@ -231,6 +262,18 @@ Level with C to 5% behind it. By the middle run instead of the best tenth, up to
 
 Our files are small because nothing is carried along, not because the code is cleverer. C reaches the same size, to the byte, when you take its runtime out by hand. Here it is the normal case.
 
+*Build time and what you install**
+
+| From source to a library | j2llvm | clang | rustc |
+|---|---|---|---|
+| shapes | 1.25 s | **0.38 s** | 0.56 s |
+| colour conversion | 1.23 s | **0.40 s** | 0.69 s |
+| the tools, on disk | **85 MB**, 34 to download | 737 MB, llvm-mingw | 901 MB |
+
+Twenty builds of each in random order, the best tenth; the middle ones are 10 to 20% longer. j2llvm starts from class files, which your IDE or Maven has made already. javac from a cold start adds a second or a little more. So here C and Rust are faster, and the difference is under a second.
+
+Seen from the other side, where Java goes native today: the same colour conversion took 5.5 s through TeaVM's C road, and a small matrix program took GraalVM native image about 80 s and 1.5 GB of memory on this laptop. A whole application takes it minutes. It also does far more in that time, since it compiles the Java library too. Microsoft's C++ tools, cut down to what a build needs, are 1.4 GB here.
+
 **The same result**
 
 - 366 random programs ran on the JVM and natively, 379,440 calls, without one difference.
@@ -241,7 +284,7 @@ Our files are small because nothing is carried along, not because the code is cl
 **Where we lose today**
 
 - **Sums kept in memory.** A matrix kernel that keeps its 32 sums in an array takes 36 µs in C and 496 µs here, because there are no local arrays yet. With the sums in local variables it takes 34.
-- **Build time.** One and a half to two seconds, where clang takes 0.6 and rustc 0.8.
+- **Build time.** About 1.2 seconds, where clang takes 0.4 and rustc 0.6 to 0.7.
 - **What it can do.** No heap, no strings, no collections, as said above. C and Rust have all of them.
 
 **Who is best at what**
