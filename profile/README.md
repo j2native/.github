@@ -39,10 +39,9 @@ That library is 2,560 bytes and gives the same sum as the JVM. The loop makes an
 
 **State, December 2026:** it works, and it is still an experiment. There is no release on Maven Central yet, so you build it once from source.
 
-- The compiler runs on Windows and Linux, on x64 and ARM64 processors. On each of them it builds libraries and complete programs for all four, and the files are the same in every byte.
-- All tests passed on real computers of all four kinds. We have not measured yet how fast the programs run on ARM64.
+- The compiler runs on Windows, Linux and macOS, on x64 and ARM64 processors. On each of them it builds libraries and complete programs for all six, and the files are the same in every byte.
+- All tests passed on real computers of all six kinds. We have not measured yet how fast the programs run on ARM64.
 - With our Maven plugin, `mvn package` builds the native library together with your program.
-- macOS is planned.
 
 **On this page:** [When to use it](#when-to-use-it) · [Why Java projects contain C and C++](#why-java-projects-contain-c-and-c) · [Why it is as fast as C and Rust](#why-it-is-as-fast-as-c-and-rust) · [The same Java in every part of a program](#the-same-java-in-every-part-of-a-program) · [AI assistants](#ai-assistants-work-well-with-it) · [j2llvm](#j2llvm) · [j2asm](#j2asm) · [What you have to install](#what-you-have-to-install) · [How much of Java works](#how-much-of-java-works) · [Measurements](#measurements) · [Where we use it](#where-we-use-it) · [Other tools for Java](#other-tools-for-java) · [History](#history) · [Plans](#plans) · [Repositories](#repositories)
 
@@ -54,9 +53,9 @@ We do not say no to Python, Rust, TypeScript, Go or C. We use what is good in ea
 
 1. **Use libraries that exist,** in whatever language they are written. We use LLVM (C++), FFmpeg (C), ONNX Runtime (C++) and Whisper by Const-me (C++) from Java.
 2. **Write new code in one language:** Java or another JVM language, with one build (Maven or Gradle).
-3. **Generate the code that connects the two.** The tool jextract reads the header file of a C library and writes the Java classes for it. One call from Java into a native library takes about 12 nanoseconds on our laptop.
+3. **Generate the code that connects the two.** The tool jextract reads the header file of a C library and writes the Java classes for it. One call from Java into a native library takes [about 10 nanoseconds](#what-a-call-from-java-costs) on our laptop.
 
-**j2llvm does not try to do everything.** It is for calculations, engines and small tools. If you need a garbage collector, many threads or the whole Java library, run that part on the JVM. If there is a good library in C or Rust, call it. j2llvm can call C functions, and C can call the functions that you write.
+**j2llvm does not try to do everything.** It is for calculations, engines and small tools. If you need a garbage collector, many threads or the whole Java library, run that part on the JVM. If there is a good library in C or Rust, call it. j2llvm can call C functions, and C can call the functions that you write. It can also write an object file, which your C compiler links into a C program.
 
 **Should you use j2llvm or Rust?** If a good library already exists in Rust, C or C++, use it and call it from Java. Write new native code in Java, on the JVM or with j2llvm. So far we have not had a single case in which we needed to write Rust. If you have such a case, write that part in Rust. One example could be native code in which many threads share the same memory, because j2llvm has only one thread today. We expect this in less than 1% of all cases.
 
@@ -137,7 +136,7 @@ j2llvm compiles it to a library of 2,560 bytes. The web page also needs the form
 We have now done the same for luvtea and j2asm, and each has a short guide. Claude Haiku, a small model, read only the guide and could not compile anything. We gave it new tasks that we had not used while we improved the libraries:
 
 - **luvtea:** all 20 web pages worked (ten tasks, two times). We tested every page by clicking and typing in a browser ([the tasks and answers](https://github.com/luvml/luvtea/tree/master/ai-bias)).
-- **j2asm:** all 69 functions were right (23 tasks, three times). Without the guide 29 of 69 were right ([the tasks and answers](https://github.com/j2native/j2asm/tree/main/ai-bias)).
+- **j2asm:** all 69 functions were right (23 tasks, three times). Without the guide 29 of 69 were right ([the tasks and answers](https://github.com/j2native/j2asm/tree/main/ai-bias)). Since then the guide has become longer, because j2asm has more instructions now, and we have not repeated the test.
 
 For large programs we have made [jacli](https://github.com/littlejlib/jacli). It tells an AI assistant who calls a method and which classes implement an interface, using the Java compiler.
 
@@ -157,7 +156,7 @@ Counter.java:11: [V3-shared] 'Counter' can change after it is made, and here a s
 
 ## j2asm
 
-[j2asm](https://github.com/j2native/j2asm) lets you write x86-64 assembly as Java code:
+[j2asm](https://github.com/j2native/j2asm) lets you write x86-64 assembly as Java code, for Windows and Linux:
 
 ```java
 var jit = new Jit();
@@ -167,13 +166,15 @@ var add = jit.link(fn(int64(), int64(), retI64, (x, y) -> code(
 add.call(40L, 2L);   // 42
 ```
 
+A function can have up to six parameters. There are vector instructions for floats, for integers, and also for bytes and 16-bit numbers. So you can write loops over the pixels of a picture or the samples of a sound. [This example](https://github.com/j2native/j2asm/blob/main/src/test/java/j2asm/PixelRow.java) turns the brightness and colour values of a video into pixels, sixteen pixels in each step.
+
 **Your assembly is checked three times before it can do damage:**
 
 1. **By the Java compiler, while you write.** For example, you cannot mix registers of different sizes or write to memory that is read-only.
-2. **By j2asm, before the code runs.** It checks that every register has a value before it is read, and that every memory access stays inside its buffer. If it cannot prove this, it rejects the code and tells you what is missing. This happens once, when the function is loaded.
+2. **By j2asm, before the code runs.** It checks that every register has a value before it is read, and that every memory access stays inside its buffer. Windows and Linux pass the parameters in different registers. So j2asm also checks, on every computer, that your function reads the right parameters on both systems. If it cannot prove this, it rejects the code and tells you what is missing. This happens once, when the function is loaded.
 3. **When you call the function.** j2asm checks that the buffers you pass are large enough.
 
-**The check at the call costs very little.** It is a short comparison in Java, and it does not depend on the size of the buffer. In our measurement it took between 0 and 8 nanoseconds, and the call itself took between 7 and 13. So write the whole loop in assembly and call the function once. Then the check also happens only once, and not for every element.
+**The check at the call costs very little.** It is a short comparison in Java, which takes a few nanoseconds and does not depend on the size of the buffer. So write the whole loop in assembly and call the function once. Then the check also happens only once, and not for every element. We have [measured what a call costs](#what-a-call-from-java-costs).
 
 **You decide for each function how much is checked:**
 
@@ -187,7 +188,7 @@ Today you call these functions from the JVM. We plan to let j2llvm libraries cal
 
 ## What you have to install
 
-**You only need a JDK.** The first time you run j2llvm, it downloads LLVM and a linker, checks the files and keeps them. On Windows this is 34 MB, on Linux 84 MB. After that you can work without the internet. You do not need a C compiler, Visual Studio or header files.
+**You only need a JDK.** The first time you run j2llvm, it downloads LLVM and a linker, checks the files and keeps them. On Windows this is 34 MB, on Linux 84 MB and on macOS 125 MB. After that you can work without the internet. You do not need a C compiler, Visual Studio or header files.
 
 Other tools need more on Windows: GraalVM native image [needs Visual Studio with the C++ compiler](https://www.graalvm.org/latest/getting-started/windows/), and Rust normally needs Microsoft's build tools, [about 6 GB according to users](https://users.rust-lang.org/t/installing-microsoft-c-build-tools/133170).
 
@@ -208,21 +209,20 @@ Other tools need more on Windows: GraalVM native image [needs Visual Studio with
 PixelsNative.brighten(picture, width * height, 30);   // picture is a MemorySegment
 ```
 
+**For a short function that you call very often,** you can add `critical = true` to `@Export`. The call is then cheaper, and you can pass a Java array without copying it. In return the garbage collector has to wait until the function is finished. So the function should need much less than a millisecond, and it must not call back into Java, because that would end the JVM.
+
 The plugin is not on Maven Central yet, so you build j2llvm once from its source. The [j2llvm README](https://github.com/j2native/j2llvm#five-minutes) shows the steps with a complete example.
 
-**You can build for another system from your own computer.** Windows and Linux both build libraries and programs for Windows and Linux, for x64 and for ARM64 processors. A program for Linux that calls no C function is a single file and needs no C library. A program that calls C functions needs glibc 2.17, which is from 2012, or a later version.
+**You can build for another system from your own computer.** Windows, Linux and macOS all build libraries and programs for all three systems, for x64 and for ARM64 processors.
 
-**We plan to make this even easier:**
-
-- **A release on Maven Central,** so that you do not have to build j2llvm yourself.
-- **The Windows and Linux functions as Java libraries on Maven Central.** You add a dependency and call them like normal Java methods. Our tool [jextract-teavm](https://github.com/jarrunner/jextract-teavm) already generates such classes from the C header files.
-- **macOS.** LLVM supports it, and there is a build of LLVM for it that we can use.
+- **For Linux:** a program that calls no C function is a single file and needs no C library. A program that calls C functions needs glibc 2.17, which is from 2012, or a later version.
+- **For macOS:** you do not need a Mac or Apple's SDK to build. The files run on macOS 11 and later. If people download your program with a browser, it needs your own signature and Apple's check, like every other program for the Mac.
 
 ## How much of Java works
 
 **The library:**
 
-- **Without `--heap`:** the Java language, numbers, native memory and calls to C functions.
+- **Without `--heap`:** the Java language, numbers, native memory and calls to C functions, also to those like `printf` that take any number of arguments.
 - **With `--heap`:** also strings, `StringBuilder`, lists, maps, sets and exceptions. This small library is called tjdk. It has no streams, files, threads, `String.format` or dates.
 - **The complete Java library:** use the JVM for this, or GraalVM.
 
@@ -237,7 +237,7 @@ Part of tjdk comes from TeaVM, under its licence. The collections behave like th
 
 ## Measurements
 
-We measured everything on one Windows laptop (Ryzen 5800H) in December 2026, with LLVM 23, clang 23, rustc 1.100 and JDK 25. Each program ran many times in random order. The numbers are the time that the fastest tenth of the runs reached. You can repeat the measurements with one script: they are in the [j2llvm README](https://github.com/j2native/j2llvm#the-experiments).
+We measured everything on one Windows laptop (Ryzen 5800H) in December 2026, with LLVM 23, clang 23, rustc 1.100 and JDK 25. Each program ran many times in random order. The numbers are the time that the fastest tenth of the runs reached. You can repeat most of the measurements with one script: they are in the [j2llvm README](https://github.com/j2native/j2llvm#the-experiments).
 
 ### How fast the programs run
 
@@ -263,6 +263,20 @@ We also wrote the main calculations of a speech recognition model in Java. They 
 
 C and Rust add a runtime to every file, and j2llvm does not. You can also remove the runtime in C and Rust by hand. Then C files are as small as ours, and Rust files almost.
 
+These are files for Windows. On a Mac with an ARM64 processor the files are larger, because there every part of a file begins on a page of 16 KB. The [calculator](https://github.com/j2native/j2llvm/tree/main/examples) from our examples has 67 KB on such a Mac, and 37 KB on a Mac with an x64 processor.
+
+### What a call from Java costs
+
+We called a function that only gives back its argument:
+
+- **j2llvm:** 9 to 12 nanoseconds, and 7 to 9 with `critical = true`.
+- **j2asm:** 14 nanoseconds, and 11 with `linkCritical`, where the garbage collector also has to wait. If you use `Jit.forever()`, the code stays in memory until the program ends. Then a call takes 8 to 9 nanoseconds, and 6 to 7 with `linkCritical`. You can keep the function in a constant or in a normal variable. Before, a call from a variable took 20 to 30 nanoseconds.
+- **The JDK alone,** with nothing checked: 6 nanoseconds for a critical call to the same code.
+
+**A Java array without a copy:** we added up an array of 2,048 numbers with j2llvm. The critical call took 220 to 270 nanoseconds. When the array was copied to native memory first, it took 500 to 510, and in plain Java 380 to 390. We built this library for our own processor (`--cpu native`). Built for any x64 processor, it was slower than plain Java, with and without the copy.
+
+These times are the middle one of nine rounds. The processor was held at 2.0 of its 3.2 GHz, so compare them with each other and not with the times of another computer.
+
 ### How long you wait after a change
 
 - **You can test most changes on the JVM,** right after the Java compiler, without any native build.
@@ -275,23 +289,24 @@ C and Rust add a runtime to every file, and j2llvm does not. You can also remove
 
 - We ran 436 random programs on the JVM and as native code, with 438,240 calls. There was no difference.
 - The converted video frames are identical to those of C, Rust and the JVM, in every byte.
-- To test our tests, we put 94 mistakes into the compiler, its library and the Maven plugin on purpose. At first the tests did not find all of them, so we improved the tests. Now they find all 94.
-- All tests passed on four computers at GitHub: Windows and Linux, each with an x64 processor and with a real ARM64 processor. Each computer also built the same library and the same program, and the files were identical in every byte.
-- j2asm translates 20,000 random instructions to the same bytes as the assembler of clang.
-- In every build j2asm checks 30,000 random functions. If it accepts a function, the function must not read or write outside its buffers. In the first days we found two errors in this check and repaired them.
-- In December 2026 an independent review tried to break this check of j2asm. It found no function that reads or writes outside its buffers. It found two other mistakes: one instruction could end the JVM, and a function could write old values from the JVM into your buffer. Both are repaired, and each has its own test now.
+- To test our tests, we put 115 mistakes into the compiler, its library and the Maven plugin on purpose. At first the tests did not find all of them, so we improved the tests. Now they find all 115.
+- All tests passed on six computers at GitHub: Windows, Linux and macOS, each with an x64 processor and with a real ARM64 processor. Each computer also built the same library and the same program for all six systems, and the files were identical in every byte.
+- j2asm translates 40,000 random instructions to the same bytes as the assembler of clang.
+- In every build j2asm checks 90,000 random functions. If it accepts a function, the function must not read or write outside its buffers, and it must give the same result with the registers of Windows and with those of Linux. In the first days we found two errors in this check and repaired them.
+- In December 2026 an independent review tried to break this check of j2asm. It found no function that reads or writes outside its buffers. It found two other mistakes: one instruction could end the JVM, and a function could write old values from the JVM into your buffer. We repaired both.
+- **After that we found two more mistakes in the public version of j2asm.** The second repair had missed one instruction, `vfmadd231ps`. So a function could still write old values from the JVM into your buffer, although this page said that it was repaired. And a function that used the register `rsi` for its own values could lose its second parameter on Linux. It stayed inside its buffers, but its result was wrong, and there was no message. Both are repaired now, and each has its own test. If you have built j2asm before, please build it again.
 
 ### What is still missing
 
 - j2llvm has one thread, and it does not free memory while the program runs. The Java part of your program, on the JVM, has threads and a garbage collector as usual.
 - Memory that you access with `Address` is not checked, as in C.
-- The compiler does not run on macOS yet.
+- j2asm has no instructions for ARM64 processors and does not run on macOS yet, except in its slow test mode.
 
 ## Where we use it
 
 - **[jr](https://github.com/jarrunner/jr)** gives a Java program its own exe file. The released version is compiled with TeaVM and has 678,400 bytes. We compiled the same 117 Java files with j2llvm, without changing them, and the exe has 282,112 bytes. We started both versions 2,280 times with random settings, and they always did the same. One difference did not show in this test, and we found it a day later: a program with a window that crashed at its start showed no error message. That is repaired. The new version also needs three lines of C. We have compared it on Linux too. Before we release it, we still have to test it on macOS and on Windows computers with an ARM64 processor.
 - **Speech recognition on every graphics card.** The usual way to run the AI model Whisper on a graphics card needs 9.63 GB of PyTorch and CUDA. [The version by Const-me](https://github.com/Const-me/Whisper) is a C++ library of only 431 KB. It uses Direct3D, which is part of Windows. Its author measured 19 seconds for a recording that took 45 seconds with PyTorch. We [call this library from Java](https://github.com/xyz-jphil/xyz-jphil-const-me-whisper-ffm).
-- **Such a library can now be written in Java.** We tested this with a Java program, compiled with j2llvm to a file of 12 KB. It uses the graphics card through Direct3D, without C and without CUDA. It multiplied two large matrices on an AMD card in about 3 milliseconds, and all 262,144 results were right. The same class files also do this on the JVM. Only the four lines that run on the card itself are written in Direct3D's own language. We would like to build a complete speech recognition library in this way.
+- **Such a library can now be written in Java.** We tested this with a Java program, compiled with j2llvm to a file of 13 KB. It uses the graphics card through Direct3D, without C and without CUDA. It multiplied two large matrices on an AMD card in about 3 milliseconds, and all 262,144 results were right. The same class files also do this on the JVM. Only the four lines that run on the card itself are written in Direct3D's own language. We would like to build a complete speech recognition library in this way.
 - **Text recognition.** [oneocr](https://github.com/oneocr) reads text from images in Java. [One part of it](https://github.com/oneocr/onnx) does all its work in Java with ONNX Runtime.
 
 **Other projects in which we think it could help.** They have not asked us, and we have not tried it:
@@ -344,18 +359,18 @@ The page of [javafanboys](https://github.com/javafanboys) shows a code example f
 - Use LLVM, in one fixed version.
 - Read class files with the official library of the JDK, so that new Java versions do not break the compiler.
 
-Because of these decisions the compiler has only about 3,200 lines of Java, and the small library about 1,500. A few people can understand all of it.
+Because of these decisions the compiler has only about 3,400 lines of Java, and the small library about 1,500. A few people can understand all of it.
 
 ## Plans
 
 1. **Features for engines:** memory that you free in blocks, threads and atomic operations. We already had threads in our copy of TeaVM: a video decoder ran for ten minutes as steadily as the same program in C.
-2. **A first release on Maven Central,** with the compiler, the Maven plugin and libraries for the Windows and Linux functions.
-3. **macOS.** LLVM supports it, and there is a build of LLVM for it that we can use.
+2. **A first release on Maven Central,** with the compiler, the Maven plugin and libraries for the Windows and Linux functions. You will then add a dependency and call these functions like normal Java methods. Our tool [jextract-teavm](https://github.com/jarrunner/jextract-teavm) already generates such classes from the C header files.
 
 ## Thank you
 
 - **[TeaVM](https://teavm.org)** and its author Alexey Andreev. Our project began as a copy of TeaVM. The name `@Export`, a part of our library and many ideas come from there.
 - **[LLVM](https://llvm.org).** LLVM makes our programs fast. We use the builds of [llvm-mingw](https://github.com/mstorsjo/llvm-mingw).
+- **[JPassport](https://github.com/boulder-on/JPassport).** It showed us how to make the calls of j2asm cheaper.
 - **OpenJDK,** for jextract and for the Java functions with which we call native code and read class files.
 
 j2native is not affiliated with any of these projects.
