@@ -37,7 +37,7 @@ java -jar j2llvm-all.jar classes -o shapes.dll
 
 That library is 2,560 bytes and gives the same sum as the JVM. The loop makes an object on every turn, and none of them is left in the machine code: LLVM keeps them in registers.
 
-**State, December 2026:** it works, and it is still an experiment. There is no release on Maven Central yet, so you build it once from source.
+**State, December 2026:** it works, and it is still an experiment. Version 0.1 of j2llvm is on Maven Central, with the compiler, the names for your programs and the Maven plugin, and a first Maven project builds in five minutes.
 
 - The compiler runs on Windows, Linux and macOS, on x64 and ARM64 processors. On each of them it builds libraries and complete programs for all six, and the files are the same in every byte.
 - All tests passed on real computers of all six kinds. We have not measured yet how fast the programs run on ARM64.
@@ -211,7 +211,7 @@ PixelsNative.brighten(picture, width * height, 30);   // picture is a MemorySegm
 
 **For a short function that you call very often,** you can add `critical = true` to `@Export`. The call is then cheaper, and you can pass a Java array without copying it. In return the garbage collector has to wait until the function is finished. So the function should need much less than a millisecond, and it must not call back into Java, because that would end the JVM.
 
-The plugin is not on Maven Central yet, so you build j2llvm once from its source. The [j2llvm README](https://github.com/j2native/j2llvm#five-minutes) shows the steps with a complete example.
+The plugin is on Maven Central as `io.github.j2native:j2llvm-maven-plugin:0.1`, and the programs use `io.github.j2native:j2n:0.1`. The [j2llvm README](https://github.com/j2native/j2llvm#five-minutes) shows the steps with a complete example.
 
 **You can build for another system from your own computer.** Windows, Linux and macOS all build libraries and programs for all three systems, for x64 and for ARM64 processors.
 
@@ -364,7 +364,7 @@ Because of these decisions the compiler has only about 3,400 lines of Java, and 
 ## Plans
 
 1. **Features for engines:** memory that you free in blocks, threads and atomic operations. We already had threads in our copy of TeaVM: a video decoder ran for ten minutes as steadily as the same program in C.
-2. **A first release on Maven Central,** with the compiler, the Maven plugin and libraries for the Windows and Linux functions. You will then add a dependency and call these functions like normal Java methods. Our tool [jextract-teavm](https://github.com/jarrunner/jextract-teavm) already generates such classes from the C header files.
+2. **Libraries for the Windows and Linux functions on Maven Central.** The compiler and the Maven plugin are there since version 0.1. You will then add a dependency and call these functions like normal Java methods. Our tool [jextract-teavm](https://github.com/jarrunner/jextract-teavm) already generates such classes from the C header files.
 
 ## Thank you
 
