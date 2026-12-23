@@ -304,21 +304,52 @@ These times are the middle one of nine rounds. The processor was held at 2.0 of 
 
 ## Where we use it
 
-- **[jr](https://github.com/jarrunner/jr)** gives a Java program its own exe file. The released version is compiled with TeaVM and has 678,400 bytes. We compiled the same 117 Java files with j2llvm, without changing them, and the exe has 282,112 bytes. We started both versions 2,280 times with random settings, and they always did the same. One difference did not show in this test, and we found it a day later: a program with a window that crashed at its start showed no error message. That is repaired. On Windows Server 2022 it crashed in 45 of 50 starts: jr had closed one of its standard files, and when Java asked about it, C's library ended the program. The released jr makes the same mistake; its start-up code makes C's library answer with an error, which hides it. Both are repaired: jr keeps its files in order, and j2llvm gives a program the same answer from C's library as the released jr has. After that it crashed in none of 150 starts, and it did the same as the released jr on Windows Server 2022 and 2025, Windows on ARM64, and Linux. The new version also needs three lines of C. We have compared it on Linux too. Before we release it, we still have to test it on macOS and on Windows computers with an ARM64 processor.
-- **Speech recognition, on the graphics card and on the processor.** [d3dwhisper](https://github.com/speechfx/d3dwhisper) turns speech into text on Windows ([download](https://github.com/speechfx/d3dwhisper/releases/latest)). It is one exe of 363,008 bytes, made with j2llvm and j2asm, and nothing else has to be installed: no JVM, no Python, no CUDA, no DLL that Windows does not have. For comparison, the same with the C++ program parakeet.cpp and CUDA is about 980 MB, and Whisper with PyTorch and CUDA is 9.63 GB. It reads NVIDIA's Parakeet models and OpenAI's Whisper models. Only the code that runs on the graphics card itself is written in Direct3D's own language, HLSL. On our laptop it was faster than the other programs we tried, and it made about the same number of mistakes:
+Three programs of ours show how this works. Each is written in Java, and each shows another way to make Java native: a whole program, one loop inside a program on the JVM, and a program for the graphics card and the processor.
 
-  | seconds of sound in one second (higher is better), Parakeet 0.6b-v3 q8 * | graphics card | processor |
-  |---|---|---|
-  | d3dwhisper, j2llvm + HLSL | 80 | |
-  | d3dwhisper, j2llvm + j2asm | | 13.5 |
-  | [parakeet.cpp](https://github.com/mudler/parakeet.cpp), C++, with CUDA on the card | 54 | 4.3 |
-  | [jinfer](https://github.com/qxoticai/qxotic), Java and C | | 7.2 |
+**jr: a whole program.** [jr](https://github.com/jarrunner/jr) gives a Java program its own exe file. The released version is compiled with TeaVM and has 678,400 bytes. We compiled the same 117 Java files with j2llvm, without changing them, and the exe has 282,112 bytes. We started both versions 2,280 times with random settings, and they always did the same. One difference did not show in this test, and we found it a day later: a program with a window that crashed at its start showed no error message. That is repaired. On Windows Server 2022 it crashed in 45 of 50 starts: jr had closed one of its standard files, and when Java asked about it, C's library ended the program. The released jr makes the same mistake; its start-up code makes C's library answer with an error, which hides it. Both are repaired: jr keeps its files in order, and j2llvm gives a program the same answer from C's library as the released jr has. After that it crashed in none of 150 starts, and it did the same as the released jr on Windows Server 2022 and 2025, Windows on ARM64, and Linux. The new version also needs three lines of C. We have compared it on Linux too. Before we release it, we still have to test it on macOS and on Windows computers with an ARM64 processor.
 
-  \* The middle of three runs, on one hot and busy laptop (Ryzen 5800H without AVX-512, RTX 3060). The runs lay far apart, and those on the card overlap. On a newer processor the order may be another, and jinfer's matrix kernels, measured by themselves, are faster than ours. All numbers and conditions are [here](https://github.com/speechfx/d3dwhisper/blob/main/BENCHMARKS.md).
-- **The exe is only one shape of it.** The same Java sources also give a native library, which a program on the JVM, for example with JavaFX, loads through Java's own foreign function API. And the same class files run on the JVM alone, without j2llvm. On the graphics card that is as fast. On the processor it is about a third as fast (28 and 77 with the smaller model), because LLVM makes better vector code of the Java loops; the loops in j2asm are the same in both. On the JVM those Java loops could be written with the Java Vector API, which is still in incubation, or with j2asm. We draw no line between the JVM, GraalVM, j2llvm and j2asm: use each where it fits, or only one of them.
-- **What it showed us about our own tools.** Almost everything is ordinary Java through j2llvm: threads, sound, attention, and all calls to Windows. But a plain Java loop was not enough for the innermost products of whole numbers, because LLVM did not find the best instructions. We wrote these two loops with j2asm, 150 and 204 bytes of machine code, and they became about twice as fast. The threads are started directly through Windows; j2llvm itself does not support them yet.
-- **The model for it was [the version by Const-me](https://github.com/Const-me/Whisper),** a C++ library of only 431 KB that also uses Direct3D. The usual way needs 9.63 GB of PyTorch and CUDA. Its author measured 19 seconds for a recording that took 45 seconds with PyTorch. Before, we [called this library from Java](https://github.com/xyz-jphil/xyz-jphil-const-me-whisper-ffm).
-- **Text recognition.** [oneocr](https://github.com/oneocr) reads text from images in Java. [One part of it](https://github.com/oneocr/onnx) does all its work in Java with ONNX Runtime.
+**Text recognition: one loop of a program that stays on the JVM.** [oneocr](https://github.com/oneocr/onnx) is a Java library that runs the text recognition engine of the Windows 11 Snipping Tool without its DLL. It runs the engine's networks with ONNX Runtime. Most of the work of reading a line is one operation, the 3x3 convolution. We wrote it again in Java, with a method that needs a quarter of the multiplications, and j2llvm compiles those few classes into a library of about 20 KB inside the jar. The rest of the program stays on the JVM, and ONNX Runtime still does the rest of the networks. j2asm is not used here.
+
+This is what such Java looks like. In the native library, this record of eight floats is one processor register and never an object ([V8.java](https://github.com/oneocr/onnx/blob/main/src/main/java/oneocr/onnx/V8.java), [Kernels.java](https://github.com/oneocr/onnx/blob/main/src/main/java/oneocr/onnx/Kernels.java)):
+
+```java
+record V8(float a, float b, float c, float d, float e, float f, float g, float h) {
+    /** this + o * k, rounded once. */
+    V8 plus(V8 o, float k) {
+        return new V8(Math.fma(o.a, k, a), Math.fma(o.b, k, b), Math.fma(o.c, k, c), Math.fma(o.d, k, d),
+                Math.fma(o.e, k, e), Math.fma(o.f, k, f), Math.fma(o.g, k, g), Math.fma(o.h, k, h));
+    }
+}
+```
+
+| milliseconds a page (lower is better) * | ONNX Runtime alone | with our kernels | oneocr.dll |
+|---|---|---|---|
+| 14 languages | 2471 | 1017 | 2604 |
+| sloped, blurred and tiny print | 3272 | 1223 | 3457 |
+| old scanned forms | 894 | 751 | 1116 |
+
+\* One warm laptop (Ryzen 7 5800H, held at 2.0 of its 3.2 GHz), in use. The accuracy and the memory are in [the project's table](https://github.com/oneocr/onnx#compared-with-oneocrdll).
+
+The text is the same with and without the kernels, but for a rare letter. Where they cannot run, as on macOS, ARM or JDK 22 to 24, ONNX Runtime does all the work and the program is the same. Not all of the gain came from j2llvm: much of what we gained over our own earlier version came from changes in ordinary Java, such as looking at the page once and not four times. Our first kernels were slower than ONNX Runtime when all processor cores were at work, until we no longer wrote the large layers to memory. And the DLL is still ahead in two things: on small pages it needs less memory, and on old, dirty forms it gives a little less stray text.
+
+**Speech recognition: the graphics card and the processor, with j2llvm and j2asm.** [d3dwhisper](https://github.com/speechfx/d3dwhisper) turns speech into text on Windows ([download](https://github.com/speechfx/d3dwhisper/releases/latest)). It is one exe of 363,008 bytes, made with j2llvm and j2asm, and nothing else has to be installed: no JVM, no Python, no CUDA, no DLL that Windows does not have. For comparison, the same with the C++ program parakeet.cpp and CUDA is about 980 MB, and Whisper with PyTorch and CUDA is 9.63 GB. It reads NVIDIA's Parakeet models and OpenAI's Whisper models. Only the code that runs on the graphics card itself is written in Direct3D's own language, HLSL. On our laptop it was faster than the other programs we tried, and it made about the same number of mistakes:
+
+| seconds of sound in one second (higher is better), Parakeet 0.6b-v3 q8 * | graphics card | processor |
+|---|---|---|
+| d3dwhisper, j2llvm + HLSL | 80 | |
+| d3dwhisper, j2llvm + j2asm | | 13.5 |
+| [parakeet.cpp](https://github.com/mudler/parakeet.cpp), C++, with CUDA on the card | 54 | 4.3 |
+| [jinfer](https://github.com/qxoticai/qxotic), Java and C | | 7.2 |
+
+\* The middle of three runs, on one hot and busy laptop (Ryzen 5800H without AVX-512, RTX 3060). The runs lay far apart, and those on the card overlap. On a newer processor the order may be another, and jinfer's matrix kernels, measured by themselves, are faster than ours. All numbers and conditions are [here](https://github.com/speechfx/d3dwhisper/blob/main/BENCHMARKS.md).
+
+**The exe is only one shape of it.** The same Java sources also give a native library, which a program on the JVM, for example with JavaFX, loads through Java's own foreign function API. And the same class files run on the JVM alone, without j2llvm. On the graphics card that is as fast. On the processor it is about a third as fast (28 and 77 with the smaller model), because LLVM makes better vector code of the Java loops; the loops in j2asm are the same in both. On the JVM those Java loops could be written with the Java Vector API, which is still in incubation, or with j2asm.
+
+**What it showed us about our own tools.** Almost everything is ordinary Java through j2llvm: threads, sound, attention, and all calls to Windows. But a plain Java loop was not enough for the innermost products of whole numbers, because LLVM did not find the best instructions. We wrote these two loops with j2asm, 150 and 204 bytes of machine code, and they became about twice as fast. The threads are started directly through Windows; j2llvm itself does not support them yet.
+
+**The model for it was [the version by Const-me](https://github.com/Const-me/Whisper),** a C++ library of only 431 KB that also uses Direct3D. The usual way needs 9.63 GB of PyTorch and CUDA. Its author measured 19 seconds for a recording that took 45 seconds with PyTorch. Before, we [called this library from Java](https://github.com/xyz-jphil/xyz-jphil-const-me-whisper-ffm).
+
+**You do not have to choose.** jr is a native program from end to end. oneocr is a program on the JVM with one native part. d3dwhisper is a program, a library or plain Java on the JVM. We draw no line between the JVM, GraalVM, j2llvm and j2asm: use each where it fits, or only one of them.
 
 **Other projects in which we think it could help.** They have not asked us, and we have not tried it:
 
