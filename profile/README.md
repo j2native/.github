@@ -298,21 +298,31 @@ These times are the middle one of nine rounds. The processor was held at 2.0 of 
 
 ### What is still missing
 
-- j2llvm has one thread, and it does not free memory while the program runs. The Java part of your program, on the JVM, has threads and a garbage collector as usual.
+- j2llvm does not support threads itself, and it does not free memory while the program runs. The Java part of your program, on the JVM, has threads and a garbage collector as usual.
 - Memory that you access with `Address` is not checked, as in C.
 - j2asm has no instructions for ARM64 processors and does not run on macOS yet, except in its slow test mode.
 
 ## Where we use it
 
 - **[jr](https://github.com/jarrunner/jr)** gives a Java program its own exe file. The released version is compiled with TeaVM and has 678,400 bytes. We compiled the same 117 Java files with j2llvm, without changing them, and the exe has 282,112 bytes. We started both versions 2,280 times with random settings, and they always did the same. One difference did not show in this test, and we found it a day later: a program with a window that crashed at its start showed no error message. That is repaired. On Windows Server 2022 it crashed in 45 of 50 starts: jr had closed one of its standard files, and when Java asked about it, C's library ended the program. The released jr makes the same mistake; its start-up code makes C's library answer with an error, which hides it. Both are repaired: jr keeps its files in order, and j2llvm gives a program the same answer from C's library as the released jr has. After that it crashed in none of 150 starts, and it did the same as the released jr on Windows Server 2022 and 2025, Windows on ARM64, and Linux. The new version also needs three lines of C. We have compared it on Linux too. Before we release it, we still have to test it on macOS and on Windows computers with an ARM64 processor.
-- **Speech recognition on every graphics card.** The usual way to run the AI model Whisper on a graphics card needs 9.63 GB of PyTorch and CUDA. [The version by Const-me](https://github.com/Const-me/Whisper) is a C++ library of only 431 KB. It uses Direct3D, which is part of Windows. Its author measured 19 seconds for a recording that took 45 seconds with PyTorch. We [call this library from Java](https://github.com/xyz-jphil/xyz-jphil-const-me-whisper-ffm).
-- **Such a library can now be written in Java.** We tested this with a Java program, compiled with j2llvm to a file of 13 KB. It uses the graphics card through Direct3D, without C and without CUDA. It multiplied two large matrices on an AMD card in about 3 milliseconds, and all 262,144 results were right. The same class files also do this on the JVM. Only the four lines that run on the card itself are written in Direct3D's own language. We would like to build a complete speech recognition library in this way.
+- **Speech recognition, on the graphics card and on the processor.** [d3dwhisper](https://github.com/littlejlib/d3dwhisper) turns speech into text on Windows. It is one exe of 362,496 bytes, made with j2llvm and j2asm, without C, PyTorch or CUDA. It reads NVIDIA's Parakeet models and OpenAI's Whisper models. Only the code that runs on the graphics card itself is written in Direct3D's own language, HLSL. On our laptop it was faster than the other programs we tried, and it made about the same number of mistakes:
+
+  | seconds of sound in one second, Parakeet 0.6b-v3 q8 * | graphics card | processor |
+  |---|---|---|
+  | d3dwhisper, j2llvm + HLSL | 80 | |
+  | d3dwhisper, j2llvm + j2asm | | 13.5 |
+  | [parakeet.cpp](https://github.com/mudler/parakeet.cpp), C++, with CUDA on the card | 54 | 4.3 |
+  | [jinfer](https://github.com/qxoticai/qxotic), Java and C | | 7.2 |
+
+  \* The middle of three runs, on one hot and busy laptop (Ryzen 5800H without AVX-512, RTX 3060). The runs lay far apart, and those on the card overlap. On a newer processor the order may be another, and jinfer's matrix kernels, measured by themselves, are faster than ours. All numbers and conditions are [here](https://github.com/littlejlib/d3dwhisper/blob/main/BENCHMARKS.md).
+- **What it showed us about our own tools.** Almost everything is ordinary Java through j2llvm: threads, sound, attention, and all calls to Windows. But a plain Java loop was not enough for the innermost products of whole numbers, because LLVM did not find the best instructions. We wrote these two loops with j2asm, 150 and 204 bytes of machine code, and they became about twice as fast. The threads are started directly through Windows; j2llvm itself does not support them yet.
+- **The model for it was [the version by Const-me](https://github.com/Const-me/Whisper),** a C++ library of only 431 KB that also uses Direct3D. The usual way needs 9.63 GB of PyTorch and CUDA. Its author measured 19 seconds for a recording that took 45 seconds with PyTorch. Before, we [called this library from Java](https://github.com/xyz-jphil/xyz-jphil-const-me-whisper-ffm).
 - **Text recognition.** [oneocr](https://github.com/oneocr) reads text from images in Java. [One part of it](https://github.com/oneocr/onnx) does all its work in Java with ONNX Runtime.
 
 **Other projects in which we think it could help.** They have not asked us, and we have not tried it:
 
 - [skiafx](https://github.com/xdsswar/skiafx) draws JavaFX with the library Skia. About 30% of it is C and C++, and we think that a part of this could be Java. Its author also makes [Jux](https://github.com/xdsswar/juxlang), a language similar to Java that is translated to Rust.
-- [qxotic](https://github.com/qxoticai/qxotic) runs AI models on the JVM. Its fastest part is about 9,500 lines of C. j2llvm cannot replace it yet, because it does not support the special processor instructions that this code uses.
+- [qxotic](https://github.com/qxoticai/qxotic) runs AI models on the JVM. Its fastest part is about 9,500 lines of C with special processor instructions. j2llvm alone cannot replace it, but such loops can be written with j2asm, as d3dwhisper does for processors with AVX2. We have not tried it with the code of qxotic, and there is nothing yet for AVX-512 and ARM64.
 - OpenJDK, JavaFX, Netty, Elasticsearch and OpenSearch all contain small parts in C or C++ that connect Java to the system or do fast calculations.
 
 ## Other tools for Java
@@ -325,7 +335,7 @@ j2native is for native code. For the other parts of a program there are these to
 - **Desktop:** [JavaFX](https://openjfx.io), with [luvjfx](https://github.com/luvml/luvjfx)
 - **Phone:** [MobileFX](https://github.com/HebiRobotics/mobilefx), [Gluon Substrate](https://github.com/gluonhq/substrate) and the [mobile port of OpenJDK](https://github.com/openjdk/mobile)
 - **AI models:** [qxotic](https://github.com/qxoticai/qxotic)
-- **Graphics card:** Direct3D from j2llvm, as described [above](#where-we-use-it); [TornadoVM](https://www.tornadovm.org), which compiles Java for the graphics card; and [HAT](https://github.com/openjdk/babylon/tree/code-reflection/hat), which OpenJDK is developing
+- **Graphics card:** Direct3D from j2llvm, as in [d3dwhisper](https://github.com/littlejlib/d3dwhisper) and described [above](#where-we-use-it); [TornadoVM](https://www.tornadovm.org), which compiles Java for the graphics card; and [HAT](https://github.com/openjdk/babylon/tree/code-reflection/hat), which OpenJDK is developing
 
 **The same Java code can run on the desktop and in the browser.** We tested this with [prosefx](https://github.com/prosefx), our text editor for the desktop. We compiled it to JavaScript with TeaVM and did not change the part that edits the text. We only wrote a new user interface for the browser, 400 lines, because the desktop version uses JavaFX. After 3,000 random edits the results on the JVM and in JavaScript were identical.
 
