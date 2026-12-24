@@ -365,7 +365,7 @@ j2native is for native code. For the other parts of a program there are these to
 - **Browser code:** [luvtea](https://github.com/luvml/luvtea) with [TeaVM](https://teavm.org)
 - **JavaScript libraries:** [ts2jso](https://github.com/teavmfans/ts2jso) generates Java classes from TypeScript declarations
 - **Desktop:** [JavaFX](https://openjfx.io), with [luvjfx](https://github.com/luvml/luvjfx)
-- **Phone:** [MobileFX](https://github.com/HebiRobotics/mobilefx), [Gluon Substrate](https://github.com/gluonhq/substrate) and the [mobile port of OpenJDK](https://github.com/openjdk/mobile)
+- **Phone:** [Gluon Substrate](https://github.com/gluonhq/substrate) and the [mobile port of OpenJDK](https://github.com/openjdk/mobile)
 - **AI models:** [qxotic](https://github.com/qxoticai/qxotic)
 - **Graphics card:** Direct3D from j2llvm, as in [d3dwhisper](https://github.com/speechfx/d3dwhisper) and described [above](#where-we-use-it); [TornadoVM](https://www.tornadovm.org), which compiles Java for the graphics card; and [HAT](https://github.com/openjdk/babylon/tree/code-reflection/hat), which OpenJDK is developing
 
